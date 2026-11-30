@@ -2,10 +2,11 @@
 
 English | [中文](README.md)
 
-A Cloudflare R2 file upload management tool with both **Web** and **Desktop GUI** options.
+A Cloudflare R2 file upload management tool with **Web**, **Desktop GUI**, and **Android APK** clients.
 
 - 🌐 **Web**: Browser uploads directly to R2 via backend server proxy (using presigned URLs)
-- 🖥️ **Desktop**: Standalone GUI app, no backend server required, communicates directly with R2
+- 🖥️ **Desktop**: Standalone Tauri 2 GUI app, no backend server required, communicates directly with R2
+- 📱 **Android APK**: Tauri 2 Mobile client with mobile-first navigation, direct R2 connection, and one-click config migration
 
 ![R2 Upload](r2upload.png)
 
@@ -18,6 +19,8 @@ A Cloudflare R2 file upload management tool with both **Web** and **Desktop GUI*
 - ✅ Custom prefix paths
 - ✅ Hash / Original filename naming strategies
 - ✅ Dark/Light theme toggle
+- ✅ One-click config export & cross-device migration (JSON file, compact `R2CFG2:` transfer token, offline QR code, optional AES-256-GCM encryption)
+- ✅ Android APK build support (local CLI scripts + GitHub Actions workflow)
 - ✅ Cloudflare-style UI
 
 ---
@@ -72,6 +75,26 @@ npm run tauri:build
 # src-tauri/target/release/r2-upload.exe
 # src-tauri/target/release/bundle/nsis/R2 Upload_x.x.x_x64-setup.exe
 ```
+
+### Build Android APK
+
+- **GitHub Actions (Recommended)**: Trigger **Actions → Build Android APK** (or push a `v*` tag) to automatically build and download a signed `.apk`. Optionally configure repository secrets `ANDROID_KEY_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (`ANDROID_STORE_PASSWORD`) for release signing.
+- **Local Build**: Requires Rust Android targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `i686-linux-android`, `x86_64-linux-android`), JDK 17, Android SDK & NDK:
+
+```bash
+npm install
+npm run tauri:android:init
+npm run tauri:android:build          # universal APK
+# or: npm run tauri:android:build:arm64
+```
+
+### One-Click Config Export & Migration
+
+Click the **迁移 (Migrate)** button in the top bar (or in Settings) to export/import buckets and preferences across Windows Desktop, Android APK, and Web:
+- Export full JSON config file (saved natively on Desktop/Android, downloaded on Web, or shared via Android share sheet)
+- Copy compact `R2CFG2:` / encrypted `R2CFG2E:` transfer token
+- Generate an offline QR code locally
+- Export from a local server `.env` file via `npm run export:env-config -- --password <pass>`
 
 ---
 

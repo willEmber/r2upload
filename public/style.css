@@ -2495,3 +2495,329 @@ dialog::backdrop {
   white-space: pre;
 }
 
+
+/* ========================================
+   Config Export & Migration Dialog
+   ======================================== */
+
+.dialog-actions-split {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.migrate-tabs {
+  align-self: flex-start;
+}
+
+.migrate-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.migrate-summary-card {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-light);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.5;
+}
+
+.migrate-summary-card strong {
+  color: var(--text-primary);
+}
+
+.migrate-summary-card code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  color: var(--text-primary);
+}
+
+.migrate-action-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+
+.migrate-action-grid .btn {
+  height: 38px;
+}
+
+.migrate-result-box,
+.migrate-preview-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.migrate-result-box.is-success,
+.migrate-preview-box.is-success {
+  background: var(--color-success-bg);
+  border-color: var(--color-success-border);
+}
+
+.migrate-result-box.is-warning {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+}
+
+.migrate-result-box.is-error,
+.migrate-preview-box.is-error {
+  background: var(--color-danger-bg);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger);
+}
+
+.migrate-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  word-break: break-all;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+}
+
+.migrate-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-light);
+  background: var(--bg-elevated);
+}
+
+.migrate-qr-svg {
+  width: min(240px, 72vw);
+  height: min(240px, 72vw);
+  padding: 8px;
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.migrate-qr-svg svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.migrate-import-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#migrateImportText {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
+  min-height: 96px;
+}
+
+.migrate-preview-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ========================================
+   Mobile & Android Client Adaptations
+   ======================================== */
+
+.topbar {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.footer {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.mobile-nav-bar {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .topbar-inner {
+    min-height: 52px;
+    gap: 8px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .toolbar {
+    gap: 6px;
+  }
+
+  .toolbar .btn {
+    padding: 0 9px;
+    height: 34px;
+  }
+
+  .profile-select {
+    min-width: 104px;
+    max-width: 145px;
+  }
+
+  .health-status {
+    padding: 0 9px;
+    max-width: 120px;
+  }
+
+  .mobile-nav-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 8px 12px;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border-light);
+    position: sticky;
+    top: calc(52px + env(safe-area-inset-top, 0px));
+    z-index: 90;
+  }
+
+  .mobile-nav-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 38px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-light);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+  }
+
+  .mobile-nav-tab.active {
+    background: var(--cf-orange-light);
+    border-color: var(--cf-orange-border);
+    color: var(--cf-orange);
+  }
+
+  main {
+    padding: 12px 0;
+  }
+
+  .main-grid[data-mobile-active="upload"] .card-objects {
+    display: none;
+  }
+
+  .main-grid[data-mobile-active="objects"] .card-upload {
+    display: none;
+  }
+
+  .card-objects {
+    min-height: 420px;
+  }
+
+  .table-wrap {
+    max-height: none;
+    min-height: 220px;
+  }
+
+  dialog {
+    width: calc(100% - 16px);
+    max-height: 90dvh;
+  }
+
+  .settings-content,
+  .dialog-body {
+    max-height: 64dvh;
+    padding: 14px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dialog-header,
+  .dialog-footer {
+    padding: 12px 14px;
+  }
+
+  .toast {
+    left: 12px;
+    right: 12px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    max-width: none;
+  }
+
+  /* Prevent Android WebView auto-zoom on focused form inputs */
+  input[type="text"],
+  input[type="password"],
+  input[type="url"],
+  input[type="search"],
+  input[type="number"],
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 560px) {
+  .bucket-pill {
+    display: none;
+  }
+
+  #btnMigrateConfig span,
+  #btnSettings span {
+    display: none;
+  }
+
+  #btnMigrateConfig,
+  #btnSettings {
+    width: 34px;
+    padding: 0;
+  }
+
+  .search-input-wrapper {
+    min-width: 140px;
+    max-width: none !important;
+  }
+
+  th:nth-child(4),
+  td.col-date {
+    display: none;
+  }
+
+  th,
+  td {
+    padding: 8px 6px;
+  }
+
+  .object-cell {
+    min-width: 120px;
+    gap: 8px;
+  }
+
+  .gallery-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 8px;
+    padding: 8px;
+  }
+}

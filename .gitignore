@@ -39,6 +39,10 @@ src-tauri/target/
 src-tauri/gen/
 *.exe
 !src-tauri/target/release/*.exe
+*.jks
+*.keystore
+keystore.properties
+dist-apk/
 
 # Build artifacts
 public/r2-bundle.js

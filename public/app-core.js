@@ -198,6 +198,10 @@
     const safe = safeHttpUrl(url);
     if (!safe) return;
     try {
+      if (window.__TAURI__?.opener?.openUrl) {
+        await window.__TAURI__.opener.openUrl(safe);
+        return;
+      }
       if (window.__TAURI__?.shell?.open) {
         await window.__TAURI__.shell.open(safe);
         return;
@@ -206,6 +210,32 @@
       // fall back to window.open
     }
     window.open(safe, '_blank', 'noopener,noreferrer');
+  }
+
+  async function saveTextExportFile(filename, content, mimeType = 'application/json') {
+    const tauriInvoke = window.__TAURI__?.core?.invoke;
+    if (typeof tauriInvoke === 'function') {
+      try {
+        const savedPath = await tauriInvoke('save_config_export', { filename, content });
+        return { ok: true, method: 'tauri', path: savedPath };
+      } catch {
+        // Fall through to browser download
+      }
+    }
+    try {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return { ok: true, method: 'download', path: filename };
+    } catch (err) {
+      return { ok: false, error: err?.message || '导出文件失败' };
+    }
   }
 
   // ---------- Image Optimization (Canvas) ----------
@@ -832,46 +862,468 @@
       });
 
       $('btnExportProfiles').addEventListener('click', () => {
-        const blob = new Blob([JSON.stringify({ version: 1, profiles: CFG.profiles }, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `r2upload-profiles-${new Date().toISOString().slice(0, 10)}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-        toast('已导出配置文件（注意保管其中密钥）', 'warning', 3200);
+        if ($('settingsDialog')?.open) $('settingsDialog').close();
+        openMigrateDialog('export');
       });
 
-      $('btnImportProfiles').addEventListener('click', () => $('importProfilesFile').click());
-      $('importProfilesFile').addEventListener('change', async (e) => {
-        const file = e.target.files?.[0];
-        e.target.value = '';
-        if (!file) return;
-        try {
-          const parsed = JSON.parse(await file.text());
-          const list = Array.isArray(parsed) ? parsed : parsed?.profiles;
-          if (!Array.isArray(list) || !list.length) throw new Error('无效的配置文件格式');
-          CFG.profiles = list.map((p, idx) => ({
-            id: p.id || `imp_${Date.now()}_${idx}`,
-            name: String(p.name || p.r2Bucket || `导入配置 ${idx + 1}`),
-            r2Endpoint: String(p.r2Endpoint || ''),
-            r2AccessKey: String(p.r2AccessKey || ''),
-            r2SecretKey: String(p.r2SecretKey || ''),
-            r2Bucket: String(p.r2Bucket || ''),
-            publicBaseOverride: String(p.publicBaseOverride || ''),
-            defaultPrefix: String(p.defaultPrefix || ''),
-            defaultStrategy: p.defaultStrategy === 'original' ? 'original' : 'hash',
-          }));
-          editingProfileId = CFG.profiles[0].id;
-          CFG.activeProfileId = editingProfileId;
-          renderSettingsProfileSelect(editingProfileId);
-          fillProfileFields(CFG.profiles[0]);
-          toast(`已导入 ${CFG.profiles.length} 个配置，请点击保存生效`, 'success');
-        } catch (err) {
-          toast('导入失败：' + (err?.message || 'JSON 解析错误'), 'error');
-        }
+      $('btnImportProfiles').addEventListener('click', () => {
+        if ($('settingsDialog')?.open) $('settingsDialog').close();
+        openMigrateDialog('import');
       });
     }
+
+    // ---------- Config One-Click Export & Migration ----------
+
+    const Migration = window.R2ConfigMigration;
+    let currentMigrateTab = 'export';
+    let lastPreviewedBundle = null;
+
+    setupPasswordToggle('btnToggleExportPwd', 'migrateExportPassword');
+
+    function getCurrentExportBundle() {
+      if (!Migration) throw new Error('配置迁移模块未加载');
+      const scope = $('migrateExportScope')?.value === 'active' ? 'active' : 'all';
+      const includePreferences = $('migrateIncludePrefs') ? $('migrateIncludePrefs').checked : true;
+      return Migration.buildExportBundle(CFG, {
+        mode: isDesktop ? 'desktop' : 'web',
+        scope,
+        includePreferences,
+        includeWebAuth: true,
+      });
+    }
+
+    function updateMigrateExportSummary() {
+      const box = $('migrateExportSummary');
+      if (!box || !Migration) return;
+      const bundle = getCurrentExportBundle();
+      const summary = Migration.summarizeBundle(bundle);
+      const parts = [];
+      if (isDesktop) {
+        const names = summary.profileNames.slice(0, 4).map((n) => `<code>${escapeHtml(n)}</code>`).join('、');
+        const more = summary.profileNames.length > 4 ? ` 等 ${summary.profileNames.length} 个` : '';
+        parts.push(`<strong>存储桶配置：</strong>${summary.profileCount} 个（${names}${more}）`);
+      } else {
+        const apiDesc = bundle.web?.apiBase ? escapeHtml(bundle.web.apiBase) : '同源默认接口';
+        parts.push(`<strong>网页端服务配置：</strong>${apiDesc}${bundle.web?.authToken ? ' · 含访问令牌' : ''}`);
+        if (summary.profileCount > 0) {
+          parts.push(`<strong>R2 凭证配置：</strong>${summary.profileCount} 个`);
+        }
+      }
+      if (summary.hasPreferences) {
+        parts.push('<strong>偏好设置：</strong>主题、复制格式、视图与临时上传选项');
+      }
+      box.innerHTML = parts.map((line) => `<div>${line}</div>`).join('');
+
+      const cryptoHint = $('migrateExportCryptoHint');
+      if (cryptoHint && !Migration.isEncryptionSupported()) {
+        cryptoHint.textContent = '当前非安全上下文（如局域网 HTTP），暂不支持 AES 加密口令；仍可使用明文导出与迁移码。';
+        const pwdInput = $('migrateExportPassword');
+        if (pwdInput) {
+          pwdInput.value = '';
+          pwdInput.disabled = true;
+        }
+      }
+    }
+
+    function hideMigrateQr() {
+      const qrBox = $('migrateQrBox');
+      if (qrBox) qrBox.classList.add('hidden');
+      const qrBtn = $('btnToggleQrExport');
+      if (qrBtn) qrBtn.dataset.open = 'false';
+    }
+
+    function showMigrateExportResult(html, variant = 'success') {
+      const el = $('migrateExportResult');
+      if (!el) return;
+      el.classList.remove('hidden', 'is-warning', 'is-error', 'is-success');
+      el.classList.add(`is-${variant}`);
+      el.innerHTML = html;
+    }
+
+    function switchMigrateTab(tab) {
+      currentMigrateTab = tab === 'import' ? 'import' : 'export';
+      const isExport = currentMigrateTab === 'export';
+      $('tabMigrateExport')?.classList.toggle('active', isExport);
+      $('tabMigrateExport')?.setAttribute('aria-selected', String(isExport));
+      $('tabMigrateImport')?.classList.toggle('active', !isExport);
+      $('tabMigrateImport')?.setAttribute('aria-selected', String(!isExport));
+      $('migrateExportPanel')?.classList.toggle('hidden', !isExport);
+      $('migrateImportPanel')?.classList.toggle('hidden', isExport);
+      $('btnConfirmImport')?.classList.toggle('hidden', isExport);
+      if (isExport) {
+        updateMigrateExportSummary();
+      } else {
+        $('migrateImportText')?.focus();
+      }
+    }
+
+    function openMigrateDialog(initialTab = 'export') {
+      if (!Migration) {
+        toast('配置迁移模块未加载，请刷新页面', 'error');
+        return;
+      }
+      $('migrateScopeRow')?.classList.toggle('hidden', !isDesktop);
+      $('migrateImportStrategyRow')?.classList.toggle('hidden', !isDesktop);
+      $('btnQuickShareConfig')?.classList.toggle('hidden', typeof navigator.share !== 'function');
+      $('btnImportScanQrImage')?.classList.toggle('hidden', typeof window.BarcodeDetector === 'undefined');
+
+      if ($('migrateExportResult')) $('migrateExportResult').classList.add('hidden');
+      if ($('migrateImportPreview')) $('migrateImportPreview').classList.add('hidden');
+      if ($('migrateImportPasswordRow')) $('migrateImportPasswordRow').classList.add('hidden');
+      if ($('migrateImportText')) $('migrateImportText').value = '';
+      if ($('migrateImportPassword')) $('migrateImportPassword').value = '';
+      lastPreviewedBundle = null;
+      hideMigrateQr();
+
+      switchMigrateTab(initialTab);
+      $('migrateDialog')?.showModal();
+    }
+
+    $('btnMigrateConfig')?.addEventListener('click', () => openMigrateDialog('export'));
+    $('btnSettingsOpenMigrate')?.addEventListener('click', () => {
+      if ($('settingsDialog')?.open) $('settingsDialog').close();
+      openMigrateDialog('export');
+    });
+    $('tabMigrateExport')?.addEventListener('click', () => switchMigrateTab('export'));
+    $('tabMigrateImport')?.addEventListener('click', () => switchMigrateTab('import'));
+
+    $('migrateExportScope')?.addEventListener('change', () => {
+      updateMigrateExportSummary();
+      hideMigrateQr();
+    });
+    $('migrateIncludePrefs')?.addEventListener('change', () => {
+      updateMigrateExportSummary();
+      hideMigrateQr();
+    });
+    $('migrateExportPassword')?.addEventListener('input', () => {
+      hideMigrateQr();
+    });
+
+    $('btnQuickExportFile')?.addEventListener('click', async () => {
+      try {
+        const bundle = getCurrentExportBundle();
+        const password = ($('migrateExportPassword')?.value || '').trim();
+        const jsonText = await Migration.serializeExportJson(bundle, password);
+        const dateTag = new Date().toISOString().slice(0, 10);
+        const filename = password
+          ? `r2upload-config-encrypted-${dateTag}.json`
+          : `r2upload-config-${dateTag}.json`;
+
+        const saved = await saveTextExportFile(filename, jsonText, 'application/json');
+        if (!saved.ok) {
+          throw new Error(saved.error || '文件导出失败');
+        }
+        if (saved.method === 'tauri') {
+          showMigrateExportResult(
+            `<strong>已导出${password ? '加密' : ''}配置文件：</strong><div class="migrate-path">${escapeHtml(saved.path)}</div>`,
+            password ? 'success' : 'warning'
+          );
+          toast('配置文件已保存到本机', 'success', 3000);
+        } else {
+          showMigrateExportResult(
+            `<strong>已开始下载：</strong><code>${escapeHtml(filename)}</code>${password ? '（AES-256-GCM 已加密）' : '（明文含密钥，请妥善保管）'}`,
+            password ? 'success' : 'warning'
+          );
+          toast(password ? '已导出加密配置文件' : '已导出配置文件（注意保管其中密钥）', password ? 'success' : 'warning', 3200);
+        }
+      } catch (err) {
+        toast('导出失败：' + (err?.message || err), 'error');
+      }
+    });
+
+    $('btnQuickCopyToken')?.addEventListener('click', async () => {
+      try {
+        const bundle = getCurrentExportBundle();
+        const password = ($('migrateExportPassword')?.value || '').trim();
+        const token = await Migration.encodeTransferToken(bundle, password);
+        const ok = await copyText(token);
+        if (!ok) throw new Error('无法写入剪贴板');
+        showMigrateExportResult(
+          `<strong>已复制${password ? '加密' : ''}迁移码</strong>（共 ${token.length} 字符）。在新设备打开「迁移 → 导入迁移 → 从剪贴板粘贴」即可恢复。`,
+          password ? 'success' : 'warning'
+        );
+        toast(password ? '已复制加密迁移码' : '已复制迁移码（含密钥，发送后请清理）', password ? 'success' : 'warning', 3200);
+      } catch (err) {
+        toast('复制迁移码失败：' + (err?.message || err), 'error');
+      }
+    });
+
+    $('btnToggleQrExport')?.addEventListener('click', async () => {
+      const qrBox = $('migrateQrBox');
+      const qrBtn = $('btnToggleQrExport');
+      if (!qrBox || !qrBtn) return;
+
+      if (qrBtn.dataset.open === 'true' && !qrBox.classList.contains('hidden')) {
+        hideMigrateQr();
+        return;
+      }
+
+      if (!window.QRCodeLite) {
+        toast('二维码模块未加载', 'error');
+        return;
+      }
+
+      try {
+        const bundle = getCurrentExportBundle();
+        const password = ($('migrateExportPassword')?.value || '').trim();
+        const token = await Migration.encodeTransferToken(bundle, password);
+        const qr = window.QRCodeLite.toSvg(token, { margin: 3 });
+        $('migrateQrSvgWrap').innerHTML = qr.svg;
+        $('migrateQrCaption').textContent =
+          `${password ? '已加密迁移码' : '明文迁移码（含密钥）'} · ${qr.byteLength} 字节 · QR v${qr.version}（本地离线生成，扫码复制文本后粘贴导入）`;
+        qrBox.classList.remove('hidden');
+        qrBtn.dataset.open = 'true';
+      } catch (err) {
+        hideMigrateQr();
+        showMigrateExportResult(
+          `<strong>无法生成单张二维码：</strong>${escapeHtml(err?.message || err)}。可切换为「仅导出当前存储桶配置」，或直接使用「一键复制迁移码 / 导出 JSON 文件」。`,
+          'warning'
+        );
+        toast('配置数据较长，建议使用迁移码或 JSON 文件', 'warning', 3400);
+      }
+    });
+
+    $('btnQuickShareConfig')?.addEventListener('click', async () => {
+      if (typeof navigator.share !== 'function') return;
+      try {
+        const bundle = getCurrentExportBundle();
+        const password = ($('migrateExportPassword')?.value || '').trim();
+        const dateTag = new Date().toISOString().slice(0, 10);
+        const filename = password
+          ? `r2upload-config-encrypted-${dateTag}.json`
+          : `r2upload-config-${dateTag}.json`;
+        const jsonText = await Migration.serializeExportJson(bundle, password);
+
+        const file = new File([jsonText], filename, { type: 'application/json' });
+        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+          await navigator.share({ title: 'R2 Upload 配置迁移', files: [file] });
+          toast('已调起系统分享', 'success');
+          return;
+        }
+        const token = await Migration.encodeTransferToken(bundle, password);
+        await navigator.share({ title: 'R2 Upload 配置迁移码', text: token });
+        toast('已调起系统分享', 'success');
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          toast('系统分享失败：' + (err?.message || err), 'error');
+        }
+      }
+    });
+
+    function renderImportPreviewBox(bundle) {
+      const box = $('migrateImportPreview');
+      if (!box || !Migration) return;
+      const summary = Migration.summarizeBundle(bundle);
+      const lines = [];
+      lines.push(`<strong>识别成功（v${summary.version} ${summary.sourceMode === 'web' ? '网页端' : '客户端'}导出）</strong>`);
+      if (summary.profileCount > 0) {
+        const badges = summary.profileNames.map((n) => `<span class="badge ok">${escapeHtml(n)}</span>`).join(' ');
+        lines.push(`<div class="migrate-preview-badges">存储桶配置 (${summary.profileCount}): ${badges}</div>`);
+      }
+      if (summary.hasWebConfig) {
+        lines.push(`<div>包含网页端服务配置${bundle.web?.apiBase ? ` (${escapeHtml(bundle.web.apiBase)})` : ''}</div>`);
+      }
+      if (summary.hasPreferences) {
+        lines.push('<div>包含界面主题、复制格式与临时上传偏好设置</div>');
+      }
+      box.classList.remove('hidden', 'is-error');
+      box.classList.add('is-success');
+      box.innerHTML = lines.join('');
+    }
+
+    function showImportPreviewError(message) {
+      const box = $('migrateImportPreview');
+      if (!box) return;
+      box.classList.remove('hidden', 'is-success');
+      box.classList.add('is-error');
+      box.innerHTML = `<strong>解析提示：</strong>${escapeHtml(message)}`;
+    }
+
+    function inspectImportInputLive() {
+      const raw = ($('migrateImportText')?.value || '').trim();
+      const pwdRow = $('migrateImportPasswordRow');
+      const previewBox = $('migrateImportPreview');
+      lastPreviewedBundle = null;
+
+      if (!raw) {
+        pwdRow?.classList.add('hidden');
+        previewBox?.classList.add('hidden');
+        return;
+      }
+
+      try {
+        const inspected = Migration.inspectImportText(raw);
+        if (inspected.encrypted) {
+          pwdRow?.classList.remove('hidden');
+          previewBox?.classList.add('hidden');
+          if (!Migration.isEncryptionSupported()) {
+            showImportPreviewError('当前浏览器非安全上下文，无法解密 AES 加密配置');
+          }
+        } else {
+          pwdRow?.classList.add('hidden');
+          lastPreviewedBundle = inspected.bundle;
+          renderImportPreviewBox(inspected.bundle);
+        }
+      } catch (err) {
+        pwdRow?.classList.add('hidden');
+        showImportPreviewError(err?.message || '无法解析输入内容');
+      }
+    }
+
+    $('migrateImportText')?.addEventListener('input', inspectImportInputLive);
+
+    $('btnImportSelectFile')?.addEventListener('click', () => $('migrateImportFile')?.click());
+    $('migrateImportFile')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        $('migrateImportText').value = text.trim();
+        inspectImportInputLive();
+        toast(`已读取文件：${file.name}`, 'info', 2000);
+      } catch (err) {
+        toast('读取文件失败：' + (err?.message || err), 'error');
+      }
+    });
+
+    $('btnImportPasteClipboard')?.addEventListener('click', async () => {
+      try {
+        if (!navigator.clipboard?.readText) {
+          throw new Error('请直接在下方输入框长按粘贴');
+        }
+        const text = await navigator.clipboard.readText();
+        if (!text || !text.trim()) {
+          toast('剪贴板为空', 'warning');
+          return;
+        }
+        $('migrateImportText').value = text.trim();
+        inspectImportInputLive();
+        toast('已从剪贴板粘贴内容', 'info', 1800);
+      } catch (err) {
+        $('migrateImportText')?.focus();
+        toast(err?.message || '浏览器未授予剪贴板读取权限，请手动粘贴', 'warning', 2800);
+      }
+    });
+
+    $('btnImportScanQrImage')?.addEventListener('click', () => $('migrateQrImageFile')?.click());
+    $('migrateQrImageFile')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || typeof window.BarcodeDetector === 'undefined') return;
+      try {
+        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        const bitmap = await createImageBitmap(file);
+        const results = await detector.detect(bitmap);
+        bitmap.close?.();
+        const code = results?.[0]?.rawValue;
+        if (!code) {
+          toast('未在图片中识别到有效二维码', 'warning');
+          return;
+        }
+        $('migrateImportText').value = code.trim();
+        inspectImportInputLive();
+        toast('已识别二维码内容', 'success');
+      } catch (err) {
+        toast('二维码识别失败：' + (err?.message || err), 'error');
+      }
+    });
+
+    async function decryptAndPreviewImport() {
+      const raw = ($('migrateImportText')?.value || '').trim();
+      const password = ($('migrateImportPassword')?.value || '').trim();
+      try {
+        const bundle = await Migration.parseImportText(raw, password);
+        lastPreviewedBundle = bundle;
+        renderImportPreviewBox(bundle);
+        toast('解密成功，可点击「确认导入并生效」', 'success', 2200);
+        return bundle;
+      } catch (err) {
+        lastPreviewedBundle = null;
+        showImportPreviewError(err?.message || '解密失败');
+        toast(err?.message || '解密失败', 'error');
+        return null;
+      }
+    }
+
+    $('btnImportDecryptPreview')?.addEventListener('click', decryptAndPreviewImport);
+    $('migrateImportPassword')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        decryptAndPreviewImport();
+      }
+    });
+
+    $('btnConfirmImport')?.addEventListener('click', async () => {
+      const raw = ($('migrateImportText')?.value || '').trim();
+      if (!raw) {
+        toast('请先选择文件或粘贴迁移码 / JSON', 'warning');
+        return;
+      }
+
+      let bundle = lastPreviewedBundle;
+      if (!bundle) {
+        const password = ($('migrateImportPassword')?.value || '').trim();
+        try {
+          bundle = await Migration.parseImportText(raw, password);
+        } catch (err) {
+          showImportPreviewError(err?.message || '解析失败');
+          toast(err?.message || '导入失败', 'error');
+          return;
+        }
+      }
+
+      const strategy = $('migrateImportStrategy')?.value === 'replace' ? 'replace' : 'merge';
+      const applyPreferences = $('migrateImportApplyPrefs') ? $('migrateImportApplyPrefs').checked : true;
+
+      if (strategy === 'replace' && isDesktop && bundle.profiles?.length) {
+        const confirmed = await confirmModal({
+          title: '确认覆盖现有配置',
+          message: `将清空当前本机的 ${CFG.profiles.length} 个配置，并替换为导入的 ${bundle.profiles.length} 个存储桶配置。`,
+          okText: '确认覆盖',
+          danger: true,
+        });
+        if (!confirmed) return;
+      }
+
+      const applied = Migration.applyImportedBundle(CFG, bundle, {
+        mode: isDesktop ? 'desktop' : 'web',
+        strategy,
+        applyPreferences,
+        allowHeaderCredentials: serverMeta.allowHeaderCredentials,
+      });
+
+      CFG = applied.cfg;
+      if (isDesktop) {
+        syncActiveProfileToRoot(CFG);
+        editingProfileId = CFG.activeProfileId;
+      }
+      saveCfg(CFG);
+      applyTheme(CFG.theme);
+      applyFormDefaults(true);
+      updateTempUploadUI();
+      updateExplorerModeUI();
+      renderProfileQuickSelect();
+      updateBucketBadge(isDesktop ? CFG.r2Bucket : serverMeta.bucket);
+      adapter.init(CFG);
+
+      $('migrateDialog')?.close();
+
+      const msgParts = [];
+      if (applied.importedProfilesCount > 0) msgParts.push(`${applied.importedProfilesCount} 个存储桶配置`);
+      if (applied.appliedWebConfig) msgParts.push('网页端服务配置');
+      if (applied.appliedPreferences) msgParts.push('界面与偏好设置');
+      toast(`已成功导入 ${msgParts.join('与') || '配置'}`, 'success', 3200);
+
+      const ok = await checkHealth();
+      if (ok) {
+        refreshList(true);
+        refreshTempSummary();
+        refreshLifecycleStatus();
+      } else {
+        refreshList(true);
+      }
+    });
 
     function openSettingsDialog() {
       const showCreds = isDesktop || serverMeta.allowHeaderCredentials;
@@ -2652,11 +3104,15 @@
         $('listResult').innerHTML = `
           <div class="empty-state">
             <div class="empty-state-title">尚未配置 R2 凭证</div>
-            <div class="empty-state-desc">请点击右上角「设置」填写 R2 Endpoint、密钥与存储桶名称</div>
-            <button type="button" class="btn btn-primary btn-sm" id="btnEmptyOpenSettings">前往设置</button>
+            <div class="empty-state-desc">可手动填写 R2 凭证，或一键导入其他设备导出的配置文件 / 迁移码</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:4px;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnEmptyOpenSettings">前往设置</button>
+              <button type="button" class="btn btn-sm" id="btnEmptyImportConfig">导入已有配置</button>
+            </div>
           </div>
         `;
         $('btnEmptyOpenSettings')?.addEventListener('click', openSettingsDialog);
+        $('btnEmptyImportConfig')?.addEventListener('click', () => openMigrateDialog('import'));
         return;
       }
 
@@ -2864,15 +3320,52 @@
       }
     });
 
-    // External link interceptor for Tauri shell opening
+    // External link interceptor for Tauri opener / shell
     document.querySelectorAll('[data-external-link]').forEach((a) => {
       a.addEventListener('click', (e) => {
-        if (window.__TAURI__?.shell?.open) {
+        if (window.__TAURI__?.opener?.openUrl || window.__TAURI__?.shell?.open) {
           e.preventDefault();
           openExternalUrl(a.href);
         }
       });
     });
+
+    // ---------- Mobile Pane Switcher & Android Runtime Adaptations ----------
+
+    function setMobilePane(pane) {
+      const target = pane === 'objects' ? 'objects' : 'upload';
+      const grid = $('mainGrid');
+      if (grid) grid.setAttribute('data-mobile-active', target);
+      $('mobileTabUpload')?.classList.toggle('active', target === 'upload');
+      $('mobileTabUpload')?.setAttribute('aria-selected', String(target === 'upload'));
+      $('mobileTabObjects')?.classList.toggle('active', target === 'objects');
+      $('mobileTabObjects')?.setAttribute('aria-selected', String(target === 'objects'));
+    }
+
+    $('mobileTabUpload')?.addEventListener('click', () => setMobilePane('upload'));
+    $('mobileTabObjects')?.addEventListener('click', () => setMobilePane('objects'));
+
+    function applyAndroidAdaptations() {
+      document.documentElement.classList.add('platform-android');
+      const uploadSubtitle = document.querySelector('.card-upload .card-subtitle');
+      if (uploadSubtitle) uploadSubtitle.textContent = '点选手机相册或文件快速上传到 R2';
+      const dropText = document.querySelector('.drop-text');
+      if (dropText) dropText.textContent = '点击选择要上传的文件或图片';
+      const dropHint = document.querySelector('.drop-hint');
+      if (dropHint) dropHint.classList.add('hidden');
+      // Android WebView file picker does not reliably support webkitdirectory folder selection
+      $('btnChooseFolder')?.classList.add('hidden');
+    }
+
+    if (/android/i.test(navigator.userAgent || '')) {
+      applyAndroidAdaptations();
+    } else if (typeof window.__TAURI__?.core?.invoke === 'function') {
+      window.__TAURI__.core.invoke('get_runtime_platform')
+        .then((platform) => {
+          if (platform === 'android') applyAndroidAdaptations();
+        })
+        .catch(() => { /* ignore */ });
+    }
 
     // ---------- Boot ----------
 
@@ -2891,6 +3384,9 @@
         refreshTempSummary();
         refreshLifecycleStatus();
       } else if (!adapter.isConfigured(CFG)) {
+        if (window.innerWidth <= 768) {
+          setMobilePane('objects');
+        }
         refreshList(true);
       }
     })();

@@ -44,6 +44,85 @@ npm run tauri:build
 
 ---
 
+## 安卓客户端 APK 构建指南（Tauri 2 Mobile）
+
+本项目复用 Tauri 2 与浏览器端 R2 SDK（`public/r2-bundle.js`），无需后端服务即可直接编译为 Android APK（最低支持 Android 7.0 / API 24）。
+
+### 方式一：GitHub Actions 自动构建（推荐）
+
+无需在本地配置 Android SDK/NDK，直接运行仓库中的 `.github/workflows/android-apk.yml`：
+1. 打开 GitHub 仓库的 **Actions** → **Build Android APK** → 点击 **Run workflow**
+2. 选择目标架构（`aarch64` 仅构建主流 64 位手机，体积更小且更快；`all` 构建通用 APK）
+3. 等待构建完成后在 **Artifacts** 下载已签名的 `.apk` 安装包
+
+如需配置正式发布签名，在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加：
+- `ANDROID_KEY_BASE64`：`base64 -w 0 upload-keystore.jks` 生成的内容
+- `ANDROID_KEY_ALIAS`：密钥别名（如 `upload`）
+- `ANDROID_KEY_PASSWORD`：密钥口令
+- `ANDROID_STORE_PASSWORD`（可选，默认与 `ANDROID_KEY_PASSWORD` 相同）
+
+### 方式二：本地构建 APK
+
+#### 前置要求
+
+1. **JDK 17**（可使用 Android Studio 自带的 JBR，设置 `JAVA_HOME`）
+2. **Android SDK & NDK (Side by side)**（通过 Android Studio SDK Manager 安装，设置 `ANDROID_HOME` 和 `NDK_HOME`）
+3. **Rust Android 目标工具链**：
+   ```bash
+   rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+   ```
+
+#### 环境变量示例
+
+Linux / macOS：
+```bash
+export JAVA_HOME=/opt/android-studio/jbr
+export ANDROID_HOME="$HOME/Android/Sdk"
+export NDK_HOME="$ANDROID_HOME/ndk/$(ls -1 $ANDROID_HOME/ndk | sort -V | tail -n 1)"
+```
+
+Windows PowerShell：
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:NDK_HOME = "$env:ANDROID_HOME\ndk\<ndk-version>"
+```
+
+#### 构建命令
+
+```bash
+# 1. 安装依赖
+npm install
+
+# 2. 首次初始化 Android 工程（自动同步图标、权限与 Gradle 签名配置）
+npm run tauri:android:init
+
+# 3. （可选）如需使用自定义正式签名，在 src-tauri/gen/android/keystore.properties 中填入：
+#    keyAlias=upload
+#    keyPassword=your-password
+#    storePassword=your-password
+#    storeFile=/path/to/upload-keystore.jks
+
+# 4. 构建 APK
+npm run tauri:android:build          # 通用 APK（全架构）
+# 或仅构建主流 64 位 ARM 机型（构建更快、体积更小）：
+npm run tauri:android:build:arm64
+```
+
+构建完成后，已签名的 APK 位于：
+- `src-tauri/gen/android/app/build/outputs/apk/universal/release/`（或 `arm64/release/`）
+
+> 提示：若未提供 `keystore.properties`，`scripts/prepare-android.js` 会自动配置 debug 密钥作为兜底签名，确保生成的 APK 可直接安装测试（不会出现"应用未安装"）。
+
+### 配置迁移说明
+
+安装 APK 后，无需手动输入冗长的 Endpoint 与密钥：
+- 在桌面端或网页端点击顶栏 **迁移** → **一键导出 JSON 文件 / 一键复制迁移码 / 生成迁移二维码**（支持可选 AES-256-GCM 口令加密）
+- 在安卓客户端点击 **导入已有配置** 或顶栏 **迁移 → 导入迁移** 即可秒级恢复全部存储桶配置与偏好设置
+- 若原配置在服务端 `.env` 中，也可在电脑终端运行 `npm run export:env-config -- --password <口令>` 生成迁移码后导入手机
+
+---
+
 ## 方案二：Electron（备选）
 
 如果需要更成熟的生态或跨平台支持，可以使用 Electron。
