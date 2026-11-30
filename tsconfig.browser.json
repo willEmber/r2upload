@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2020", "DOM"],
+    "noEmit": true
+  },
+  "include": ["src/browser/**/*", "src/utils/path.ts"],
+  "exclude": ["node_modules", "dist"]
+}

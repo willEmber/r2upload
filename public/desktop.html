@@ -4,18 +4,19 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Cloudflare R2 Storage Upload Console - 管理您的对象存储">
-  <title>R2 Upload Console | Cloudflare Style</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <meta name="description" content="Cloudflare R2 桌面端对象存储管理控制台">
+  <title>R2 控制台 | 桌面客户端</title>
   <link rel="stylesheet" href="/style.css" />
   <script>
     // 预加载主题防止闪烁
     try {
-      const theme = JSON.parse(localStorage.getItem('r2cfg') || '{}').theme;
+      const cfg = JSON.parse(localStorage.getItem('r2cfg') || '{}');
+      const theme = cfg.theme || 'system';
       if (theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
         document.documentElement.classList.add('dark-mode');
+      }
+      if (theme === 'light' || theme === 'dark') {
+        document.documentElement.setAttribute('data-theme', theme);
       }
     } catch (e) { }
   </script>
@@ -26,7 +27,7 @@
     <div class="topbar-inner container">
       <div class="brand">
         <div class="logo-wrapper">
-          <svg class="cf-logo" viewBox="0 0 1230.574 519.774" xmlns="http://www.w3.org/2000/svg">
+          <svg class="cf-logo" viewBox="0 0 1230.574 519.774" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <path fill="#F78100"
               d="M784.025,512.011l5.872-20.311c6.998-24.169,4.394-46.511-7.349-62.926c-10.801-15.122-28.804-24.022-50.666-25.056l-414.114-5.281c-2.788-0.147-5.096-1.403-6.518-3.471c-1.44-2.123-1.773-4.856-0.886-7.478c1.366-4.08,5.41-7.164,9.62-7.349l417.954-5.299c49.576-2.271,103.252-42.505,122.048-91.564l23.837-62.28c0.657-1.696,0.952-3.493,0.94-5.294c-0.007-0.984-0.078-1.969-0.294-2.94C857.383,91.028,748.758,0,618.863,0c-119.685,0-221.312,77.254-257.76,184.623c-23.523-17.652-53.62-27.031-85.969-23.801c-57.423,5.706-103.565,51.94-109.271,109.363c-1.496,14.901-0.277,29.284,3.158,42.8C75.222,315.718,0,392.566,0,487.029c0,8.549,0.646,16.95,1.846,25.166c0.591,3.988,3.952,6.98,7.977,6.98l764.527,0.092c0.076,0,0.142-0.034,0.218-0.036C778.942,519.134,782.79,516.24,784.025,512.011z" />
             <path fill="#FBAD41"
@@ -35,196 +36,392 @@
           <span class="logo-text">R2</span>
         </div>
         <div class="brand-divider"></div>
-        <h1>Upload Console</h1>
+        <h1>对象存储控制台</h1>
+        <span id="bucketBadge" class="bucket-pill hidden" title="当前存储桶"></span>
       </div>
+
       <nav class="toolbar">
-        <button id="btnSettings" class="btn btn-icon" aria-label="Settings">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        <select id="profileQuickSelect" class="profile-select hidden" aria-label="切换配置"></select>
+
+        <button id="btnThemeToggle" class="btn btn-icon-only" title="切换深色/浅色主题" aria-label="切换主题">
+          <svg id="themeIconSun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+          <svg id="themeIconMoon" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <button id="btnSettings" class="btn" aria-label="设置">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"></circle>
-            <path
-              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
-            </path>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
-          <span>Settings</span>
+          <span>设置</span>
         </button>
-        <div id="healthStatus" class="health-status" role="status" aria-live="polite">
+
+        <div id="healthStatus" class="health-status checking" role="status" aria-live="polite" title="点击重新检测连接">
           <span class="health-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>
             </svg>
           </span>
-          <span class="health-text">Checking...</span>
+          <span class="health-text">检测中...</span>
         </div>
       </nav>
     </div>
   </header>
 
   <main class="container main-grid">
+    <!-- Left Panel: Upload Workbench & Recent History -->
     <section class="card card-upload">
       <div class="card-header">
-        <div class="card-icon upload-icon">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="17 8 12 3 7 8"></polyline>
-            <line x1="12" y1="3" x2="12" y2="15"></line>
-          </svg>
+        <div class="card-title-group">
+          <div class="card-icon upload-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </div>
+          <div>
+            <h2>上传工作台</h2>
+            <p class="card-subtitle">支持拖拽文件/文件夹或直接粘贴截图</p>
+          </div>
         </div>
-        <div>
-          <h2>上传文件</h2>
-          <p class="card-subtitle">拖拽文件或点击选择上传到 R2 存储桶</p>
+
+        <div class="segment-tabs" role="tablist">
+          <button id="tabUpload" class="segment-tab active" role="tab" aria-selected="true">
+            上传 <span id="queueCountPill" class="count-pill hidden">0</span>
+          </button>
+          <button id="tabHistory" class="segment-tab" role="tab" aria-selected="false">
+            历史 <span id="historyCountPill" class="count-pill hidden">0</span>
+          </button>
         </div>
       </div>
 
-      <div id="dropZone" class="drop">
-        <div class="drop-content">
-          <div class="drop-icon">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
-              stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path>
-              <path d="M12 12v9"></path>
-              <path d="m16 16-4-4-4 4"></path>
-            </svg>
+      <!-- Upload Tab -->
+      <div id="uploadPanel">
+        <div id="dropZone" class="drop" tabindex="0" role="button" aria-label="拖拽或点击选择文件上传">
+          <div class="drop-content">
+            <div class="drop-icon">
+              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path>
+                <path d="M12 12v9"></path>
+                <path d="m16 16-4-4-4 4"></path>
+              </svg>
+            </div>
+            <p class="drop-text">拖拽文件或文件夹到此处</p>
+            <p class="drop-hint">支持 <span class="kbd">Ctrl+V</span> 直接粘贴剪贴板图片</p>
+            <div class="drop-buttons">
+              <button id="btnChoose" type="button" class="btn btn-primary">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                选择文件
+              </button>
+              <button id="btnChooseFolder" type="button" class="btn">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                </svg>
+                选择文件夹
+              </button>
+            </div>
+            <input id="file" type="file" multiple aria-label="选择文件" />
+            <input id="folderInput" type="file" webkitdirectory directory multiple aria-label="选择文件夹" />
           </div>
-          <p class="drop-text">拖拽文件到这里上传</p>
-          <p class="drop-hint">或者</p>
-          <button id="btnChoose" class="btn btn-primary">
+        </div>
+
+        <div id="previewGrid" class="preview-grid"></div>
+
+        <div class="form-section">
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="prefix">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                </svg>
+                前缀路径
+              </label>
+              <input id="prefix" type="text" placeholder="如: img/2026 (可选)" />
+            </div>
+            <div class="form-row">
+              <label for="strategy">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+                  <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+                命名策略
+              </label>
+              <select id="strategy">
+                <option value="hash" selected>Hash 哈希命名 (推荐)</option>
+                <option value="original">保留原始文件名</option>
+              </select>
+            </div>
+          </div>
+
+          <details class="advanced-details">
+            <summary>高级上传选项（缓存 / 压缩 / 并发）</summary>
+            <div class="advanced-body">
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label for="cacheControl">Cache-Control</label>
+                  <select id="cacheControl">
+                    <option value="public, max-age=31536000, immutable">永久缓存 (1年 immutable)</option>
+                    <option value="public, max-age=86400">缓存 1 天</option>
+                    <option value="public, max-age=3600">缓存 1 小时</option>
+                    <option value="no-cache">每次验证 (no-cache)</option>
+                    <option value="no-store">不缓存 (no-store)</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <label for="concurrency">并发上传数</label>
+                  <select id="concurrency">
+                    <option value="1">1 (串行)</option>
+                    <option value="3" selected>3 (推荐)</option>
+                    <option value="5">5 (高速)</option>
+                  </select>
+                </div>
+              </div>
+
+              <label class="toggle-row">
+                <span>上传前压缩图片（自动跳过 GIF/SVG）</span>
+                <input id="compressImages" type="checkbox" />
+              </label>
+
+              <div id="compressOptions" class="form-grid-2 hidden">
+                <div class="form-row">
+                  <label for="compressFormat">输出格式</label>
+                  <select id="compressFormat">
+                    <option value="image/webp" selected>转为 WebP</option>
+                    <option value="keep">保持原格式</option>
+                    <option value="image/jpeg">转为 JPEG</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <label for="compressMaxWidth">最大宽高 & 质量</label>
+                  <select id="compressMaxWidth">
+                    <option value="0">不限尺寸 · 82%</option>
+                    <option value="2560" selected>≤ 2560px · 82%</option>
+                    <option value="1920">≤ 1920px · 80%</option>
+                    <option value="1280">≤ 1280px · 78%</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="actions">
+          <button id="btnUploadAll" class="btn btn-primary btn-large" style="flex: 1;">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="17 8 12 3 7 8"></polyline>
               <line x1="12" y1="3" x2="12" y2="15"></line>
             </svg>
-            选择文件
+            开始上传
           </button>
-          <input id="file" type="file" multiple aria-label="Choose files" />
+          <button id="btnCancelUpload" class="btn btn-danger btn-large hidden" title="取消当前上传">取消</button>
+          <button id="btnCopyUploaded" class="btn hidden" title="复制全部刚上传的链接">复制全部链接</button>
+          <button id="btnClear" class="btn btn-ghost" title="清空队列">清空</button>
+        </div>
+
+        <div class="progress-block">
+          <div class="progress-wrapper">
+            <progress id="overallProgress" value="0" max="100"></progress>
+            <span class="progress-text">0%</span>
+          </div>
+          <div id="uploadStats" class="upload-stats hidden">
+            <span id="uploadSpeedText"></span>
+            <span id="uploadEtaText"></span>
+          </div>
         </div>
       </div>
 
-      <div id="previewGrid" class="preview-grid"></div>
-
-      <div class="form-section">
-        <div class="form-row">
-          <label for="prefix">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-            </svg>
-            前缀路径
-          </label>
-          <input id="prefix" type="text" placeholder="例如: avatars/user123 (可选)" />
+      <!-- History Tab -->
+      <div id="historyPanel" class="history-panel hidden">
+        <div class="history-toolbar">
+          <span class="field-hint">本地记录最近 100 次上传成功的对象</span>
+          <div style="display:flex; gap:6px;">
+            <button id="btnCopyAllHistory" class="btn btn-sm">复制全部</button>
+            <button id="btnClearHistory" class="btn btn-sm btn-ghost">清空</button>
+          </div>
         </div>
-        <div class="form-row">
-          <label for="strategy">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"></circle>
-              <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
-              <line x1="12" y1="17" x2="12.01" y2="17"></line>
-            </svg>
-            命名策略
-          </label>
-          <select id="strategy">
-            <option value="hash" selected>Hash 哈希命名 (推荐)</option>
-            <option value="original">原始文件名</option>
-          </select>
-        </div>
+        <div id="historyList" class="history-list"></div>
       </div>
-
-      <div class="actions">
-        <button id="btnUploadAll" class="btn btn-primary btn-large">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="17 8 12 3 7 8"></polyline>
-            <line x1="12" y1="3" x2="12" y2="15"></line>
-          </svg>
-          上传选中文件
-        </button>
-        <button id="btnClear" class="btn btn-ghost" title="清空队列">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-          </svg>
-          清空
-        </button>
-        <div class="progress-wrapper">
-          <progress id="overallProgress" value="0" max="100"></progress>
-          <span class="progress-text">0%</span>
-        </div>
-      </div>
-      <div id="uploadResult" class="result"></div>
     </section>
 
+    <!-- Right Panel: Object Explorer -->
     <section class="card card-objects">
       <div class="card-header">
-        <div class="card-icon objects-icon">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-          </svg>
+        <div class="card-title-group">
+          <div class="card-icon objects-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            </svg>
+          </div>
+          <div>
+            <h2>对象浏览器</h2>
+            <p class="card-subtitle">浏览、预览、重命名与批量管理 R2 文件</p>
+          </div>
         </div>
-        <div>
-          <h2>对象列表</h2>
-          <p class="card-subtitle">浏览和管理存储桶中的文件</p>
+
+        <div class="explorer-controls">
+          <div class="segment-tabs" title="浏览模式">
+            <button id="btnModeFolder" class="segment-tab active" type="button">目录</button>
+            <button id="btnModeFlat" class="segment-tab" type="button">扁平</button>
+          </div>
+          <div class="segment-tabs" title="显示视图">
+            <button id="btnViewTable" class="segment-tab active" type="button" aria-label="列表视图">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="8" y1="6" x2="21" y2="6"></line>
+                <line x1="8" y1="12" x2="21" y2="12"></line>
+                <line x1="8" y1="18" x2="21" y2="18"></line>
+                <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                <line x1="3" y1="18" x2="3.01" y2="18"></line>
+              </svg>
+            </button>
+            <button id="btnViewGallery" class="segment-tab" type="button" aria-label="画廊视图">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="7" height="7"></rect>
+                <rect x="14" y="3" width="7" height="7"></rect>
+                <rect x="14" y="14" width="7" height="7"></rect>
+                <rect x="3" y="14" width="7" height="7"></rect>
+              </svg>
+            </button>
+          </div>
         </div>
       </div>
 
       <div class="search-bar">
         <div class="search-input-wrapper">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
-          <input id="listPrefix" type="text" placeholder="按前缀过滤 (可选)" />
+          <input id="listPrefix" type="text" placeholder="按路径前缀查询 (回车搜索)" />
+          <button id="btnClearPrefix" type="button" class="input-action-btn hidden" title="清空前缀" aria-label="清空前缀">×</button>
         </div>
-        <button id="btnDeleteSelected" class="btn btn-danger" disabled>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+        <div class="search-input-wrapper" style="max-width: 220px;">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
           </svg>
-          删除选中项
-        </button>
-        <button id="btnList" class="btn btn-primary">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <input id="quickFilter" type="text" placeholder="筛选当前页文件名..." />
+        </div>
+        <button id="btnList" class="btn btn-primary" type="button">
+          <svg id="refreshIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="23 4 23 10 17 10"></polyline>
             <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
           </svg>
-          刷新列表
+          刷新
         </button>
+      </div>
+
+      <div class="filter-row">
+        <div class="filter-chips" id="typeFilterChips">
+          <button type="button" class="chip active" data-filter="all">全部</button>
+          <button type="button" class="chip" data-filter="image">图片</button>
+          <button type="button" class="chip" data-filter="video">视频</button>
+          <button type="button" class="chip" data-filter="doc">文档</button>
+          <button type="button" class="chip" data-filter="other">其他</button>
+        </div>
+
+        <div class="sort-controls">
+          <select id="sortSelect" aria-label="排序方式">
+            <option value="default">默认排序</option>
+            <option value="date-desc">最新修改</option>
+            <option value="date-asc">最早修改</option>
+            <option value="size-desc">体积从大到小</option>
+            <option value="size-asc">体积从小到大</option>
+            <option value="name-asc">名称 A-Z</option>
+          </select>
+          <select id="pageSizeSelect" aria-label="每页数量">
+            <option value="25">25 条/页</option>
+            <option value="50">50 条/页</option>
+            <option value="100" selected>100 条/页</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="breadcrumbsBar" class="breadcrumbs-bar hidden">
+        <div id="breadcrumbsList" class="breadcrumbs-list"></div>
+        <button id="btnUseAsUploadPrefix" type="button" class="btn btn-sm btn-ghost" title="将当前浏览目录填入上传前缀">
+          设为上传前缀
+        </button>
+      </div>
+
+      <div id="batchBar" class="batch-bar hidden">
+        <span id="batchSummary" class="batch-summary">已选择 0 项</span>
+        <div class="batch-buttons">
+          <button id="btnBatchCopy" type="button" class="btn btn-sm">复制链接</button>
+          <button id="btnBatchMove" type="button" class="btn btn-sm">移动</button>
+          <button id="btnBatchDuplicate" type="button" class="btn btn-sm">复制对象</button>
+          <button id="btnDeleteSelected" type="button" class="btn btn-sm btn-danger">删除选中</button>
+          <button id="btnClearSelection" type="button" class="btn btn-sm btn-ghost">取消</button>
+        </div>
       </div>
 
       <div id="listResult" class="table-wrap"></div>
 
       <div class="pager">
-        <button id="btnPrev" class="btn btn-ghost" disabled>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="15 18 9 12 15 6"></polyline>
-          </svg>
-          上一页
-        </button>
-        <span id="pageInfo" class="page-info"></span>
-        <button id="btnNext" class="btn btn-ghost" disabled>
-          下一页
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="9 18 15 12 9 6"></polyline>
-          </svg>
-        </button>
+        <div class="copy-format-group">
+          <span>复制格式:</span>
+          <select id="copyFormatSelect" aria-label="默认链接复制格式">
+            <option value="url">原始 URL</option>
+            <option value="markdown">Markdown</option>
+            <option value="html">HTML</option>
+            <option value="bbcode">BBCode</option>
+          </select>
+        </div>
+
+        <div class="pager-nav">
+          <button id="btnPrev" class="btn btn-sm btn-ghost" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            上一页
+          </button>
+          <span id="pageInfo" class="page-info">第 1 页</span>
+          <button id="btnNext" class="btn btn-sm btn-ghost" disabled>
+            下一页
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+        </div>
       </div>
     </section>
   </main>
 
+  <!-- Settings Dialog -->
   <dialog id="settingsDialog">
     <form method="dialog" class="settings">
       <div class="dialog-header">
         <h3>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"></circle>
-            <path
-              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
-            </path>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
-          设置
+          控制台设置
         </h3>
-        <button type="button" class="btn-close" onclick="document.getElementById('settingsDialog').close()">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <button type="button" class="btn-close" data-close-dialog="settingsDialog" aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
@@ -232,150 +429,246 @@
       </div>
 
       <div class="settings-content">
-        <div class="settings-section">
-          <h4>R2 存储配置</h4>
-          <div class="form-row">
-            <label for="cfgEndpoint">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-              </svg>
-              R2 Endpoint
-            </label>
-            <input id="cfgEndpoint" type="text" placeholder="https://xxxx.r2.cloudflarestorage.com" />
-            <small class="field-hint">从 Cloudflare 控制台获取 S3 API 端点</small>
+        <div id="profilesSection" class="settings-section">
+          <h4>
+            <span>多存储桶配置管理</span>
+            <span style="display:flex; gap:6px;">
+              <button type="button" id="btnExportProfiles" class="btn btn-sm btn-ghost">导出</button>
+              <button type="button" id="btnImportProfiles" class="btn btn-sm btn-ghost">导入</button>
+              <input id="importProfilesFile" type="file" accept="application/json" class="hidden" />
+            </span>
+          </h4>
+          <div class="profile-bar">
+            <select id="cfgProfileSelect" aria-label="选择配置"></select>
+            <button type="button" id="btnNewProfile" class="btn btn-sm">+ 新建</button>
+            <button type="button" id="btnDeleteProfile" class="btn btn-sm btn-danger">删除</button>
           </div>
           <div class="form-row">
-            <label for="cfgAccessKey">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-              </svg>
-              Access Key ID
-            </label>
-            <input id="cfgAccessKey" type="text" placeholder="访问密钥 ID" />
+            <label for="cfgProfileName">配置名称</label>
+            <input id="cfgProfileName" type="text" placeholder="例如: 个人图床 / 生产资源桶" />
+          </div>
+        </div>
+
+        <div id="r2CredentialsSection" class="settings-section">
+          <h4>R2 存储凭证</h4>
+          <div class="form-row">
+            <label for="cfgEndpoint">R2 S3 API Endpoint</label>
+            <input id="cfgEndpoint" type="url" placeholder="https://<account_id>.r2.cloudflarestorage.com" />
+            <small class="field-hint">在 Cloudflare R2 存储桶设置页获取 S3 API 端点</small>
           </div>
           <div class="form-row">
-            <label for="cfgSecretKey">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"></circle>
-                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
-                <line x1="12" y1="17" x2="12.01" y2="17"></line>
-              </svg>
-              Secret Access Key
-            </label>
-            <input id="cfgSecretKey" type="password" placeholder="访问密钥" />
+            <label for="cfgAccessKey">Access Key ID</label>
+            <input id="cfgAccessKey" type="text" placeholder="R2 API 访问密钥 ID" autocomplete="off" />
           </div>
           <div class="form-row">
-            <label for="cfgBucket">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-              </svg>
-              存储桶名称
-            </label>
-            <input id="cfgBucket" type="text" placeholder="R2 存储桶" />
+            <label for="cfgSecretKey">Secret Access Key</label>
+            <div class="input-with-action">
+              <input id="cfgSecretKey" type="password" placeholder="R2 API 访问密钥" autocomplete="off" />
+              <button type="button" id="btnToggleSecret" class="input-action-btn" title="显示/隐藏密钥" aria-label="显示或隐藏密钥">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+              </button>
+            </div>
           </div>
           <div class="form-row">
-            <label for="cfgPublicBase">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="2" y1="12" x2="22" y2="12"></line>
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z">
-                </path>
-              </svg>
-              公开访问基础 URL
-            </label>
-            <input id="cfgPublicBase" type="text" placeholder="https://res.example.com" />
+            <label for="cfgBucket">存储桶名称 (Bucket)</label>
+            <input id="cfgBucket" type="text" placeholder="例如: my-assets" />
+          </div>
+          <div id="corsHelpBox" class="cors-box">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong>桌面直连提示：需在 R2 存储桶中开启 CORS 策略</strong>
+              <button type="button" id="btnCopyCors" class="btn btn-sm btn-ghost">复制示例</button>
+            </div>
+            <pre id="corsExampleJson">[
+  {
+    "AllowedOrigins": ["*"],
+    "AllowedMethods": ["GET", "PUT", "POST", "DELETE", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]</pre>
+          </div>
+        </div>
+
+        <div id="webApiSection" class="settings-section hidden">
+          <h4>后端服务配置</h4>
+          <div class="form-row">
+            <label for="cfgApiBase">API 基础 URL</label>
+            <input id="cfgApiBase" type="url" placeholder="留空表示同源" />
+          </div>
+          <div class="form-row">
+            <label for="cfgAuthToken">访问令牌</label>
+            <div class="input-with-action">
+              <input id="cfgAuthToken" type="password" placeholder="访问令牌" autocomplete="off" />
+              <button type="button" id="btnToggleAuthToken" class="input-action-btn" aria-label="显示或隐藏令牌"></button>
+            </div>
           </div>
         </div>
 
         <div class="settings-section">
-          <h4>上传默认值</h4>
+          <h4>公开访问与上传默认项</h4>
           <div class="form-row">
-            <label for="cfgDefaultPrefix">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-              </svg>
-              默认前缀
-            </label>
-            <input id="cfgDefaultPrefix" type="text" placeholder="例如: dev/ 或 uploads/" />
+            <label for="cfgPublicBase">公开访问基础 URL（可选）</label>
+            <input id="cfgPublicBase" type="url" placeholder="https://res.example.com" />
+            <small id="publicBaseHint" class="field-hint">绑定 R2 自定义域名后填写，用于生成永久公开链接。</small>
           </div>
-          <div class="form-row">
-            <label for="cfgDefaultStrategy">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"></circle>
-                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
-                <line x1="12" y1="17" x2="12.01" y2="17"></line>
-              </svg>
-              默认命名策略
-            </label>
-            <select id="cfgDefaultStrategy">
-              <option value="hash">Hash 哈希命名</option>
-              <option value="original">原始文件名</option>
-            </select>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="cfgDefaultPrefix">默认上传前缀</label>
+              <input id="cfgDefaultPrefix" type="text" placeholder="如: uploads" />
+            </div>
+            <div class="form-row">
+              <label for="cfgDefaultStrategy">默认命名策略</label>
+              <select id="cfgDefaultStrategy">
+                <option value="hash">Hash 哈希命名</option>
+                <option value="original">保留原始文件名</option>
+              </select>
+            </div>
           </div>
-        </div>
-
-        <div class="settings-section">
-          <h4>外观</h4>
-          <div class="form-row">
-            <label for="cfgTheme">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="5"></circle>
-                <line x1="12" y1="1" x2="12" y2="3"></line>
-                <line x1="12" y1="21" x2="12" y2="23"></line>
-                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-                <line x1="1" y1="12" x2="3" y2="12"></line>
-                <line x1="21" y1="12" x2="23" y2="12"></line>
-                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
-              </svg>
-              主题
-            </label>
-            <select id="cfgTheme">
-              <option value="system">跟随系统</option>
-              <option value="light">浅色模式</option>
-              <option value="dark">深色模式</option>
-            </select>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="cfgTheme">界面主题</label>
+              <select id="cfgTheme">
+                <option value="system">跟随系统</option>
+                <option value="light">浅色模式</option>
+                <option value="dark">深色模式</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="cfgDefaultCopyFormat">默认链接格式</label>
+              <select id="cfgDefaultCopyFormat">
+                <option value="url">原始 URL</option>
+                <option value="markdown">Markdown</option>
+                <option value="html">HTML</option>
+                <option value="bbcode">BBCode</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>
 
       <div class="dialog-footer">
-        <p class="settings-note">
+        <p id="settingsSecurityNote" class="settings-note">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="10"></circle>
             <line x1="12" y1="16" x2="12" y2="12"></line>
             <line x1="12" y1="8" x2="12.01" y2="8"></line>
           </svg>
-          设置将保存在本地存储中。R2 凭证仅在本地使用,不会上传到服务器。
+          <span>桌面客户端直接与 Cloudflare R2 通信，凭证仅保存在本机，请勿在公共设备上保存。</span>
         </p>
         <div class="dialog-actions">
-          <button value="cancel" class="btn btn-ghost">取消</button>
-          <button id="btnSaveSettings" value="default" class="btn btn-primary">保存设置</button>
+          <button type="button" class="btn btn-ghost" data-close-dialog="settingsDialog">取消</button>
+          <button id="btnSaveSettings" type="submit" class="btn btn-primary">保存设置</button>
         </div>
       </div>
     </form>
   </dialog>
 
-  <div id="toast" class="toast" role="status" aria-live="polite">
-    <svg class="toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      stroke-width="2">
-      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-      <polyline points="22 4 12 14.01 9 11.01"></polyline>
-    </svg>
+  <!-- Confirm Dialog -->
+  <dialog id="confirmDialog" class="dialog-sm">
+    <div class="dialog-header">
+      <h3 id="confirmTitle">确认操作</h3>
+      <button type="button" class="btn-close" data-close-dialog="confirmDialog" aria-label="关闭">×</button>
+    </div>
+    <div class="dialog-body">
+      <p id="confirmMessage" style="margin:0; font-size: var(--font-size-sm);"></p>
+      <ul id="confirmList" class="confirm-list hidden"></ul>
+    </div>
+    <div class="dialog-footer dialog-footer-inline">
+      <button type="button" id="btnConfirmCancel" class="btn btn-ghost">取消</button>
+      <button type="button" id="btnConfirmOk" class="btn btn-danger">确认</button>
+    </div>
+  </dialog>
+
+  <!-- Rename / Move / Copy Path Dialog -->
+  <dialog id="pathDialog" class="dialog-sm">
+    <form id="pathDialogForm">
+      <div class="dialog-header">
+        <h3 id="pathDialogTitle">重命名对象</h3>
+        <button type="button" class="btn-close" data-close-dialog="pathDialog" aria-label="关闭">×</button>
+      </div>
+      <div class="dialog-body">
+        <div class="form-row">
+          <label id="pathDialogLabel" for="pathDialogInput">目标路径</label>
+          <input id="pathDialogInput" type="text" required />
+          <small id="pathDialogHint" class="field-hint"></small>
+        </div>
+      </div>
+      <div class="dialog-footer dialog-footer-inline">
+        <button type="button" class="btn btn-ghost" data-close-dialog="pathDialog">取消</button>
+        <button type="submit" id="btnPathDialogSubmit" class="btn btn-primary">确定</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Object Preview & Metadata Inspector Dialog -->
+  <dialog id="previewDialog" class="dialog-wide">
+    <div class="dialog-header">
+      <h3 id="previewTitle">对象详情</h3>
+      <button type="button" class="btn-close" data-close-dialog="previewDialog" aria-label="关闭">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <div class="preview-layout">
+        <div id="previewStage" class="preview-stage">
+          <span class="field-hint">正在加载预览...</span>
+        </div>
+        <div class="meta-panel">
+          <div id="previewMetaKv" class="meta-kv"></div>
+
+          <div class="share-box">
+            <strong style="font-size:12px;">快捷操作与链接</strong>
+            <div class="share-row">
+              <button type="button" id="btnPreviewCopyUrl" class="btn btn-sm">复制 URL</button>
+              <button type="button" id="btnPreviewCopyMd" class="btn btn-sm">Markdown</button>
+              <button type="button" id="btnPreviewDownload" class="btn btn-sm btn-primary">下载文件</button>
+              <button type="button" id="btnPreviewOpen" class="btn btn-sm">浏览器打开</button>
+            </div>
+          </div>
+
+          <div class="share-box">
+            <strong style="font-size:12px;">临时签名分享链接（私有桶可用）</strong>
+            <div class="share-row">
+              <select id="presignTtl">
+                <option value="900">15 分钟</option>
+                <option value="3600" selected>1 小时</option>
+                <option value="86400">24 小时</option>
+                <option value="604800">7 天</option>
+              </select>
+              <button type="button" id="btnGeneratePresign" class="btn btn-sm">生成并复制临时链接</button>
+            </div>
+          </div>
+
+          <div class="share-row" style="justify-content:flex-end;">
+            <button type="button" id="btnPreviewRename" class="btn btn-sm">重命名</button>
+            <button type="button" id="btnPreviewDelete" class="btn btn-sm btn-danger">删除对象</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast toast-success" role="status" aria-live="polite">
+    <span class="toast-icon" id="toastIcon"></span>
     <span class="toast-message"></span>
   </div>
 
   <footer class="footer">
     <div class="container">
-      <p>Powered by <a href="https://developers.cloudflare.com/r2/" target="_blank" rel="noopener">Cloudflare R2</a></p>
+      <p>Powered by <a href="https://developers.cloudflare.com/r2/" target="_blank" rel="noopener noreferrer" data-external-link>Cloudflare R2</a></p>
     </div>
   </footer>
 
   <!-- R2 Client Bundle (standalone, no backend needed) -->
   <script src="/r2-bundle.js"></script>
+  <script src="/app-core.js"></script>
   <script src="/app-standalone.js"></script>
 </body>
 

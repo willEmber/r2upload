@@ -2,39 +2,36 @@
 
 [English](README_EN.md) | 中文
 
-Cloudflare R2 文件上传管理工具，提供 **网页端** 和 **桌面 GUI 客户端** 两种使用方式。
+Cloudflare R2 文件上传与对象存储管理工具，提供 **网页端** 和 **桌面 GUI 客户端** 两种使用方式。
 
--  **网页端**：通过后端服务器代理，浏览器直接上传到 R2（使用预签名 URL）
-- 🖥️ **桌面端**：独立 GUI 应用，无需后端服务器，直接与 R2 通信
+- **网页端**：通过后端服务器生成预签名 URL，浏览器直传 R2，R2 凭证安全保存在服务端
+- **桌面端**：基于 Tauri 2 的独立客户端，无需后端服务器，直接与 R2 通信，支持多存储桶配置切换
 
 ![R2 Upload](r2upload.png)
 
 ## 功能特性
 
--  文件上传（支持拖拽、多文件）
--  文件列表浏览和分页
--  批量删除文件
--  复制公开链接
--  自定义前缀路径
--  Hash / 原始文件名命名策略
--  深色/浅色主题切换
--  Cloudflare 风格 UI
+- **高效上传**：支持拖拽文件与文件夹、`Ctrl+V` 剪贴板粘贴图片、多并发上传、实时速度与 ETA、上传取消与失败重试
+- **图片优化**：可选客户端上传前压缩、转 WebP/JPEG 与尺寸限制
+- **目录与视图管理**：支持目录面包屑浏览 / 扁平列表切换、表格视图 / 图片画廊视图切换、类型筛选与排序
+- **完整对象操作**：内置图片/音视频/PDF/文本预览与 Head 元数据查看、重命名、批量移动/复制/删除
+- **灵活分享**：支持 URL / Markdown / HTML / BBCode 一键复制，私有桶支持生成带有效期的临时预签名下载与分享链接
+- **多配置与主题**：桌面端支持多存储桶 Profile 管理与配置导入/导出；内置浅色/深色/跟随系统主题实时切换与本地上传历史
 
 ---
 
-##  桌面 GUI 客户端
+## 桌面 GUI 客户端
 
 ### 下载安装
 
 从 [Releases](https://github.com/willEmber/r2upload/releases) 下载最新版本：
 
-- **Windows**: `R2 Upload_x.x.x_x64-setup.exe` (NSIS 安装程序) 或 `R2 Upload_x.x.x_x64_en-US.msi`
-- 双击运行安装程序，按提示完成安装
+- **Windows**：`R2 Upload_x.x.x_x64-setup.exe` (NSIS 安装程序) 或 `R2 Upload_x.x.x_x64_en-US.msi`
 
 ### 配置使用
 
-1. 启动应用后，点击右上角 **Settings** 按钮
-2. 填写 R2 存储配置：
+1. 启动应用后，点击右上角 **设置** 按钮
+2. 填写 R2 存储配置（可新建多个配置并在顶栏快速切换）：
 
 | 配置项 | 说明 | 示例 |
 |--------|------|------|
@@ -42,26 +39,27 @@ Cloudflare R2 文件上传管理工具，提供 **网页端** 和 **桌面 GUI �
 | Access Key ID | R2 API 访问密钥 ID | `3bc38007e210...` |
 | Secret Access Key | R2 API 访问密钥 | `e6f361dd9945...` |
 | 存储桶名称 | R2 Bucket 名称 | `my-bucket` |
-| 公开访问基础 URL | 可选，用于生成公开链接 | `https://res.example.com` |
+| 公开访问基础 URL | 可选，绑定自定义域名后用于生成公开链接 | `https://res.example.com` |
 
-3. 点击 **保存设置**
-4. 现在可以上传和管理文件了！
+3. **开启 R2 存储桶 CORS 策略**（桌面端直连与浏览器预签名直传均需在 Cloudflare R2 Bucket -> Settings -> CORS Policy 中配置）：
 
-### 获取 R2 凭证
-
-1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/)
-2. 进入 **R2 Object Storage**  **Overview**
-3. 点击右侧 **Manage R2 API Tokens**
-4. 创建新的 API Token，获取：
-   - **Access Key ID**
-   - **Secret Access Key**
-5. 在 R2 Bucket 设置页面找到 **S3 API** 端点 URL
+```json
+[
+  {
+    "AllowedOrigins": ["*"],
+    "AllowedMethods": ["GET", "PUT", "POST", "DELETE", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
 
 ### 从源码构建
 
 需要安装 [Rust](https://rustup.rs/) 和 [Node.js 18+](https://nodejs.org/)：
 
-```ash
+```bash
 # 安装依赖
 npm install
 
@@ -75,13 +73,13 @@ npm run tauri:build
 
 ---
 
-##  网页端
+## 网页端
 
-网页端需要部署后端服务器，R2 凭证存储在服务器环境变量中，更安全。
+网页端由后端服务器保管 R2 凭证，支持可选的 `AUTH_TOKEN` 访问保护。
 
 ### 快速开始
 
-```ash
+```bash
 # 1. 克隆仓库
 git clone https://github.com/willEmber/r2upload.git
 cd r2upload
@@ -111,25 +109,29 @@ R2_BUCKET=your-bucket-name
 
 # 可选配置
 PUBLIC_BASE_URL=https://res.example.com  # 公开访问 URL
-UPLOAD_ENV=dev                            # 上传路径前缀
-PORT=3000                                 # 服务端口
-ALLOW_ORIGINS=*                           # CORS 允许的源
-KEY_STRATEGY=hash                         # 命名策略: hash 或 original
+UPLOAD_ENV=dev                           # 上传路径前缀
+PORT=3000                                # 服务端口
+ALLOW_ORIGINS=*                          # CORS 允许的源
+KEY_STRATEGY=hash                        # 命名策略: hash 或 original
+PRESIGN_EXPIRES_IN=300                   # 预签名上传链接有效期（秒）
+AUTH_TOKEN=                              # 可选：开启网页端接口访问令牌保护
+MAX_UPLOAD_SIZE_MB=                      # 可选：限制单文件最大上传体积 (MB)
+ALLOW_HEADER_CREDENTIALS=false           # 可选：是否允许通过 X-R2-* 请求头覆盖凭证
 ```
 
 ### 生产部署
 
 **直接部署：**
 
-```ash
+```bash
 npm run build
 npm start
 ```
 
 **Docker 部署：**
 
-```ash
-# 构建镜像
+```bash
+# 构建镜像（多阶段构建，仅含生产依赖）
 docker build -t r2upload .
 
 # 运行容器
@@ -143,13 +145,14 @@ docker compose up --build
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
+| GET | `/api/health` | 健康检查与只读运行配置 |
 | POST | `/api/sign-upload` | 获取预签名上传 URL |
-| GET | `/api/objects` | 列出对象 |
-| DELETE | `/api/objects/<key>` | 删除对象 |
-| POST | `/api/objects/rename` | 重命名对象 |
-| POST | `/api/objects/batch` | 批量操作 |
-| GET | `/api/objects/<key>/head` | 获取对象元数据 |
-| GET | `/api/health` | 健康检查 |
+| GET | `/api/objects` | 列出对象（支持 `prefix`、`delimiter`、`maxKeys`、`continuationToken`） |
+| GET | `/api/objects/head?key=...` | 获取对象元数据（兼容 `/api/objects/<key>/head`） |
+| POST | `/api/objects/presign-get` | 生成临时预签名下载 / 分享链接 |
+| POST | `/api/objects/rename` | 重命名 / 移动单个对象 |
+| POST | `/api/objects/batch` | 批量删除 / 移动 / 复制对象 |
+| DELETE | `/api/objects?key=...` | 删除对象（兼容 `/api/objects/<key>`） |
 
 ---
 
@@ -157,61 +160,47 @@ docker compose up --build
 
 ### 桌面端
 
-- R2 凭证保存在本地 `localStorage`，仅在本机使用
-- 不要在公共电脑上保存凭证
-- 建议为桌面端创建仅限特定 Bucket 的 API Token
+- R2 凭证保存在本地应用存储中，仅在本机直接访问 R2
+- 切勿在公共电脑上保存凭证或泄露导出的配置文件
+- 建议为桌面端创建仅限特定 Bucket 的最小权限 API Token
 
 ### 网页端
 
 - **永远不要提交 `.env` 文件**，已在 `.gitignore` 中排除
-- 生产环境使用具体的 `ALLOW_ORIGINS` 而不是 `*`
-- 使用最小权限原则创建 R2 API Token
-- 考虑添加 Cloudflare Access/WAF 保护
-
-### 如果意外泄露了凭证
-
-1. 立即在 Cloudflare Dashboard 撤销/轮换 API Token
-2. 检查 R2 Bucket 是否有异常访问
-3. 如果已提交到 Git，使用 `git filter-repo` 清理历史
+- 公网部署请配置 `AUTH_TOKEN` 并限制 `ALLOW_ORIGINS`（避免使用 `*`）
+- 保持 `ALLOW_HEADER_CREDENTIALS=false`（默认关闭），避免代理任意端点
 
 ---
 
 ## 项目结构
 
-```	ext
+```text
 r2upload/
- public/                 # 前端静态文件
-    index.html         # 网页版入口
-    desktop.html       # 桌面版入口
-    app.js             # 网页版 JS
-    app-standalone.js  # 桌面版 JS
-    style.css          # 样式
- src/                    # 后端源码
-    server.ts          # Express 服务器
-    r2.ts              # R2 操作封装
-    config.ts          # 配置加载
-    browser/           # 浏览器端 R2 客户端
-    utils/             # 工具函数
- src-tauri/             # Tauri 桌面应用
-    src/               # Rust 源码
-    icons/             # 应用图标
-    tauri.conf.json    # Tauri 配置
- scripts/               # 构建脚本
- Dockerfile             # Docker 构建
- docker-compose.yml     # Docker Compose
+├── public/                 # 前端静态文件
+│   ├── index.html          # 网页版入口
+│   ├── desktop.html        # 桌面版入口
+│   ├── app-core.js         # 统一前端核心逻辑与 UI 交互
+│   ├── app.js              # 网页版 HTTP API 适配器
+│   ├── app-standalone.js   # 桌面版直连 R2 适配器
+│   └── style.css           # 样式系统
+├── src/                    # 后端与浏览器 R2 源码
+│   ├── server.ts           # Express 服务器
+│   ├── r2.ts               # R2 操作封装
+│   ├── config.ts           # 配置加载
+│   ├── browser/            # 浏览器端 R2 客户端（esbuild 打包）
+│   └── utils/              # 路径编码与密钥生成工具
+├── src-tauri/              # Tauri 2 桌面应用
+├── scripts/                # 构建脚本
+├── Dockerfile              # 多阶段 Docker 构建
+└── docker-compose.yml      # Docker Compose
 ```
-
----
 
 ## 技术栈
 
-- **后端**: Node.js + TypeScript + Express
-- **前端**: Vanilla JS + CSS (Cloudflare 风格)
-- **桌面端**: Tauri 2.x + Rust
-- **存储**: Cloudflare R2 (S3 兼容 API)
-- **SDK**: AWS SDK v3 (@aws-sdk/client-s3)
-
----
+- **后端**：Node.js + TypeScript + Express + Zod
+- **前端**：Vanilla JS + 现代 CSS 变量设计系统（零外部字体依赖）
+- **桌面端**：Tauri 2.x + Rust
+- **存储**：Cloudflare R2 (S3 兼容 API) + AWS SDK v3
 
 ## License
 
