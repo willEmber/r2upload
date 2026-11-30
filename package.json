@@ -14,8 +14,8 @@
     "tauri:build": "npm run build:browser && tauri build",
     "tauri:android:init": "npm run build:browser && tauri android init --ci && node scripts/prepare-android.js",
     "tauri:android:dev": "npm run build:browser && node scripts/prepare-android.js && tauri android dev",
-    "tauri:android:build": "npm run build:browser && node scripts/prepare-android.js && tauri android build --apk",
-    "tauri:android:build:arm64": "npm run build:browser && node scripts/prepare-android.js && tauri android build --apk --target aarch64",
+    "tauri:android:build": "npm run build:browser && node scripts/prepare-android.js && tauri android build --apk true",
+    "tauri:android:build:arm64": "npm run build:browser && node scripts/prepare-android.js && tauri android build --apk true --target aarch64",
     "export:env-config": "node scripts/export-env-config.js"
   },
   "engines": {
