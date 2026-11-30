@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { normalizeTempRoot } from './utils/path';
 
 dotenv.config();
 
@@ -9,6 +10,7 @@ export type AppConfig = {
   bucket: string;
   publicBaseUrl?: string; // e.g. https://img.example.com
   uploadEnv: string; // e.g. dev/stage/prod
+  tempPrefix: string; // e.g. _tmp
   port: number;
   allowOrigins: string[] | '*';
   endpoint: string; // full https endpoint for R2 S3
@@ -43,6 +45,7 @@ export function loadConfig(): AppConfig {
   const bucket = getEnv('R2_BUCKET')!;
   const publicBaseUrl = getEnv('PUBLIC_BASE_URL', false)?.replace(/\/+$/, '') || undefined;
   const uploadEnv = getEnv('UPLOAD_ENV', false) || 'dev';
+  const tempPrefix = normalizeTempRoot(getEnv('TEMP_PREFIX', false));
 
   const port = parseIntEnv('PORT', 3000, 1, 65535);
   const presignExpiresIn = parseIntEnv('PRESIGN_EXPIRES_IN', 300, 30, 3600);
@@ -70,6 +73,7 @@ export function loadConfig(): AppConfig {
     bucket,
     publicBaseUrl,
     uploadEnv,
+    tempPrefix,
     port,
     allowOrigins,
     endpoint,

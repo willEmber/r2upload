@@ -61,6 +61,7 @@
         bucket: data.bucket || '',
         publicBaseUrl: data.publicBaseUrl || '',
         defaultStrategy: data.defaultStrategy || 'hash',
+        tempPrefix: data.tempPrefix || '_tmp',
         allowHeaderCredentials: Boolean(data.allowHeaderCredentials),
         authRequired: Boolean(data.authRequired),
         authenticated: data.authenticated !== false,
@@ -116,6 +117,28 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key, ...options }),
+      });
+    },
+    getTempSummary(cfg, prefix) {
+      const qs = prefix ? `?prefix=${encodeURIComponent(prefix)}` : '';
+      return requestJson(cfg, `/api/temp/summary${qs}`);
+    },
+    cleanupTemp(cfg, params) {
+      return requestJson(cfg, '/api/temp/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params || { mode: 'expired' }),
+      });
+    },
+    getTempLifecycle(cfg, prefix) {
+      const qs = prefix ? `?prefix=${encodeURIComponent(prefix)}` : '';
+      return requestJson(cfg, `/api/temp/lifecycle${qs}`);
+    },
+    ensureTempLifecycle(cfg, prefix) {
+      return requestJson(cfg, '/api/temp/lifecycle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefix: prefix || undefined }),
       });
     },
   };

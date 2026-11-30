@@ -55,6 +55,9 @@
         relativePath: params.relativePath,
         strategy: params.strategy,
         cacheControl: params.cacheControl,
+        temporary: params.temporary,
+        tempTtl: params.tempTtl,
+        tempPrefix: params.tempPrefix,
       });
     },
     listObjects(_cfg, params) {
@@ -77,6 +80,22 @@
     },
     presignGet(_cfg, key, options = {}) {
       return getClient().createDownloadUrl(key, options);
+    },
+    getTempSummary(_cfg, prefix) {
+      return getClient().getTempSummary(prefix);
+    },
+    cleanupTemp(_cfg, params) {
+      return getClient().cleanupTempObjects({
+        mode: params?.mode || 'expired',
+        tier: params?.tier,
+        tempRoot: params?.prefix,
+      });
+    },
+    getTempLifecycle(_cfg, prefix) {
+      return getClient().getTempLifecycleStatus(prefix);
+    },
+    ensureTempLifecycle(_cfg, prefix) {
+      return getClient().ensureTempLifecycleRules(prefix);
     },
   };
 

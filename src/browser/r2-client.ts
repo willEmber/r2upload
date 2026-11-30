@@ -12,16 +12,26 @@ import {
   DeleteObjectsCommand,
   CopyObjectCommand,
   HeadObjectCommand,
+  GetBucketLifecycleConfigurationCommand,
+  PutBucketLifecycleConfigurationCommand,
+  type LifecycleRule,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import {
   buildPublicUrl,
+  buildTempObjectKey,
+  computeTempExpiration,
   encodeS3KeyPath,
   extractExtension,
+  getManagedTempLifecycleSpecs,
   inferContentType,
+  isAccessDeniedError,
+  isNoSuchLifecycleError,
   normalizePrefix,
+  normalizeTempRoot,
   sanitizeFilename,
   sanitizeRelativeDir,
+  type TempTtlTier,
 } from '../utils/path';
 
 export interface R2Config {
@@ -134,36 +144,70 @@ export async function createUploadUrl(
     strategy?: 'hash' | 'original';
     cacheControl?: string;
     expiresIn?: number;
+    temporary?: boolean;
+    tempTtl?: TempTtlTier;
+    tempPrefix?: string;
   }
-): Promise<{ key: string; url: string; contentType: string; publicUrl: string | null }> {
+): Promise<{
+  key: string;
+  url: string;
+  contentType: string;
+  publicUrl: string | null;
+  temporary: boolean;
+  tempTtl: TempTtlTier | null;
+  cacheControl: string;
+}> {
   const { client, config } = assertReady();
-
-  const strategy = options?.strategy || 'hash';
-  const cleanPrefix = normalizePrefix(options?.prefix);
-  const relDir = sanitizeRelativeDir(options?.relativePath);
-  const combinedPrefix = [cleanPrefix, relDir].filter(Boolean).join('/');
   const resolvedType = inferContentType(filename, contentType);
 
   let key: string;
-  if (strategy === 'original') {
-    const sanitized = sanitizeFilename(filename);
-    key = combinedPrefix ? `${combinedPrefix}/${sanitized}` : sanitized;
+  let cacheControl: string;
+
+  if (options?.temporary) {
+    const ttl: TempTtlTier = options.tempTtl || '1d';
+    key = buildTempObjectKey({
+      tempRoot: options.tempPrefix,
+      ttl,
+      shortId: randomHex(4),
+      filename,
+      relativePath: options.relativePath,
+    });
+    cacheControl = options.cacheControl ?? 'no-store';
   } else {
-    key = generateHashKey(filename, combinedPrefix);
+    const strategy = options?.strategy || 'hash';
+    const cleanPrefix = normalizePrefix(options?.prefix);
+    const relDir = sanitizeRelativeDir(options?.relativePath);
+    const combinedPrefix = [cleanPrefix, relDir].filter(Boolean).join('/');
+
+    if (strategy === 'original') {
+      const sanitized = sanitizeFilename(filename);
+      key = combinedPrefix ? `${combinedPrefix}/${sanitized}` : sanitized;
+    } else {
+      key = generateHashKey(filename, combinedPrefix);
+    }
+    cacheControl = options?.cacheControl ?? 'public, max-age=31536000, immutable';
   }
 
   const cmd = new PutObjectCommand({
     Bucket: config.bucket,
     Key: key,
     ContentType: resolvedType,
-    CacheControl: options?.cacheControl ?? 'public, max-age=31536000, immutable',
+    CacheControl: cacheControl,
   });
 
-  const ttl = Math.min(3600, Math.max(30, options?.expiresIn ?? 300));
-  const url = await getSignedUrl(client, cmd, { expiresIn: ttl });
+  const ttlSeconds = Math.min(3600, Math.max(30, options?.expiresIn ?? 300));
+  const url = await getSignedUrl(client, cmd, { expiresIn: ttlSeconds });
   const publicUrl = buildPublicUrl(config.publicBaseUrl, key);
 
-  return { key, url, contentType: resolvedType, publicUrl };
+  return {
+    key,
+    url,
+    contentType: resolvedType,
+    publicUrl,
+    temporary: Boolean(options?.temporary),
+    tempTtl: options?.temporary ? (options.tempTtl || '1d') : null,
+    cacheControl,
+  };
 }
 
 export async function createDownloadUrl(
@@ -373,6 +417,287 @@ export async function headObject(key: string) {
 
 export function publicUrlFor(key: string): string | null {
   return buildPublicUrl(currentConfig?.publicBaseUrl, key);
+}
+
+// ---------- Temporary Mode: Summary, Cleanup & R2 Lifecycle ----------
+
+async function listAllObjectsByPrefix(prefix: string, maxTotal = 10000) {
+  const { client, config } = assertReady();
+  const items: Array<{ key: string; size: number; lastModified: Date | null }> = [];
+  let continuationToken: string | undefined;
+  let truncated = false;
+
+  while (items.length < maxTotal) {
+    const res = await client.send(
+      new ListObjectsV2Command({
+        Bucket: config.bucket,
+        Prefix: prefix,
+        MaxKeys: Math.min(1000, maxTotal - items.length),
+        ContinuationToken: continuationToken,
+      })
+    );
+
+    for (const o of res.Contents ?? []) {
+      if (o.Key) {
+        items.push({
+          key: o.Key,
+          size: o.Size ?? 0,
+          lastModified: o.LastModified ?? null,
+        });
+      }
+    }
+
+    if (res.IsTruncated && res.NextContinuationToken) {
+      continuationToken = res.NextContinuationToken;
+    } else {
+      break;
+    }
+  }
+
+  if (items.length >= maxTotal && continuationToken) {
+    truncated = true;
+  }
+
+  return { items, truncated };
+}
+
+export async function getTempSummary(tempRoot?: string) {
+  const root = normalizeTempRoot(tempRoot);
+  const scanPrefix = `${root}/`;
+  const { items, truncated } = await listAllObjectsByPrefix(scanPrefix);
+  const nowMs = Date.now();
+
+  const byTier: Record<string, { count: number; size: number; expiredCount: number }> = {
+    '1d': { count: 0, size: 0, expiredCount: 0 },
+    '7d': { count: 0, size: 0, expiredCount: 0 },
+    '30d': { count: 0, size: 0, expiredCount: 0 },
+    other: { count: 0, size: 0, expiredCount: 0 },
+  };
+
+  let totalCount = 0;
+  let totalSize = 0;
+  let expiredCount = 0;
+  let expiredSize = 0;
+
+  for (const item of items) {
+    totalCount++;
+    totalSize += item.size;
+    const exp = computeTempExpiration(item.key, item.lastModified, root, nowMs);
+    const bucketKey = exp.tier || 'other';
+    byTier[bucketKey].count++;
+    byTier[bucketKey].size += item.size;
+    if (exp.expired) {
+      expiredCount++;
+      expiredSize += item.size;
+      byTier[bucketKey].expiredCount++;
+    }
+  }
+
+  return {
+    tempRoot: root,
+    tempPrefix: scanPrefix,
+    totalCount,
+    totalSize,
+    expiredCount,
+    expiredSize,
+    byTier,
+    truncated,
+  };
+}
+
+export async function cleanupTempObjects(params: {
+  mode: 'expired' | 'all';
+  tempRoot?: string;
+  tier?: TempTtlTier;
+}) {
+  const root = normalizeTempRoot(params.tempRoot);
+  const scanPrefix = params.tier ? `${root}/${params.tier}/` : `${root}/`;
+  const { items } = await listAllObjectsByPrefix(scanPrefix);
+  const nowMs = Date.now();
+
+  const targets = params.mode === 'all'
+    ? items
+    : items.filter((it) => computeTempExpiration(it.key, it.lastModified, root, nowMs).expired);
+
+  if (!targets.length) {
+    return {
+      ok: true,
+      mode: params.mode,
+      tempRoot: root,
+      deletedCount: 0,
+      freedBytes: 0,
+      remainingCount: items.length,
+      errors: [],
+    };
+  }
+
+  const keys = targets.map((t) => t.key);
+  const result = await deleteObjects(keys);
+  const failedSet = new Set(result.errors.map((e) => e.key).filter(Boolean));
+  const freedBytes = targets
+    .filter((t) => !failedSet.has(t.key))
+    .reduce((acc, t) => acc + t.size, 0);
+
+  return {
+    ok: result.ok,
+    mode: params.mode,
+    tempRoot: root,
+    deletedCount: result.count,
+    freedBytes,
+    remainingCount: Math.max(0, items.length - result.count),
+    errors: result.errors,
+  };
+}
+
+function getRulePrefix(rule: LifecycleRule): string {
+  const filterPrefix = rule.Filter?.Prefix;
+  if (typeof filterPrefix === 'string') return filterPrefix;
+  const legacyPrefix = (rule as any).Prefix;
+  if (typeof legacyPrefix === 'string') return legacyPrefix;
+  return '';
+}
+
+export async function getTempLifecycleStatus(tempRoot?: string) {
+  const { client, config } = assertReady();
+  const root = normalizeTempRoot(tempRoot);
+  const specs = getManagedTempLifecycleSpecs(root);
+
+  let existingRules: LifecycleRule[] = [];
+  try {
+    const res = await client.send(new GetBucketLifecycleConfigurationCommand({ Bucket: config.bucket }));
+    existingRules = res.Rules ?? [];
+  } catch (err: any) {
+    if (isNoSuchLifecycleError(err)) {
+      existingRules = [];
+    } else if (isAccessDeniedError(err)) {
+      return {
+        ok: true,
+        supported: false,
+        permissionDenied: true,
+        configured: false,
+        tempRoot: root,
+        bucket: config.bucket,
+        activeTiers: [] as TempTtlTier[],
+        missingTiers: specs.map((s) => s.tier),
+        specs,
+        totalBucketRules: 0,
+        error: '当前 R2 API Token 缺少 Bucket 级配置读取权限（需要 Admin Read & Write）',
+      };
+    } else {
+      throw err;
+    }
+  }
+
+  const activeTiers: TempTtlTier[] = [];
+  const missingTiers: TempTtlTier[] = [];
+
+  for (const spec of specs) {
+    const matched = existingRules.some((rule) => {
+      if (rule.Status !== 'Enabled') return false;
+      const pfx = getRulePrefix(rule);
+      const days = rule.Expiration?.Days;
+      if (typeof days !== 'number' || days <= 0) return false;
+      return (rule.ID === spec.id || pfx === spec.prefix) && days <= spec.days;
+    });
+    if (matched) activeTiers.push(spec.tier);
+    else missingTiers.push(spec.tier);
+  }
+
+  return {
+    ok: true,
+    supported: true,
+    permissionDenied: false,
+    configured: missingTiers.length === 0,
+    tempRoot: root,
+    bucket: config.bucket,
+    activeTiers,
+    missingTiers,
+    specs,
+    totalBucketRules: existingRules.length,
+  };
+}
+
+export async function ensureTempLifecycleRules(tempRoot?: string) {
+  const { client, config } = assertReady();
+  const root = normalizeTempRoot(tempRoot);
+  const specs = getManagedTempLifecycleSpecs(root);
+
+  let existingRules: LifecycleRule[] = [];
+  try {
+    const res = await client.send(new GetBucketLifecycleConfigurationCommand({ Bucket: config.bucket }));
+    existingRules = res.Rules ?? [];
+  } catch (err: any) {
+    if (isNoSuchLifecycleError(err)) {
+      existingRules = [];
+    } else if (isAccessDeniedError(err)) {
+      return {
+        ok: false,
+        permissionDenied: true,
+        configured: false,
+        tempRoot: root,
+        bucket: config.bucket,
+        specs,
+        error: '当前 R2 API Token 无权修改 Bucket 生命周期规则，请使用 Admin Read & Write Token 或在 Cloudflare 控制台手动添加',
+      };
+    } else {
+      throw err;
+    }
+  }
+
+  const managedIds = new Set(specs.map((s) => s.id));
+  const managedPrefixes = new Set(specs.map((s) => s.prefix));
+
+  const preservedRules = existingRules.filter((rule) => {
+    if (rule.ID && managedIds.has(rule.ID)) return false;
+    const pfx = getRulePrefix(rule);
+    if (managedPrefixes.has(pfx) && rule.Expiration?.Days !== undefined && !rule.Transitions?.length) {
+      return false;
+    }
+    return true;
+  });
+
+  const newManagedRules: LifecycleRule[] = specs.map((spec) => ({
+    ID: spec.id,
+    Status: 'Enabled',
+    Filter: { Prefix: spec.prefix },
+    Expiration: { Days: spec.days },
+  }));
+
+  const mergedRules = [...preservedRules, ...newManagedRules];
+
+  try {
+    await client.send(
+      new PutBucketLifecycleConfigurationCommand({
+        Bucket: config.bucket,
+        LifecycleConfiguration: { Rules: mergedRules },
+      })
+    );
+  } catch (err: any) {
+    if (isAccessDeniedError(err)) {
+      return {
+        ok: false,
+        permissionDenied: true,
+        configured: false,
+        tempRoot: root,
+        bucket: config.bucket,
+        specs,
+        error: '当前 R2 API Token 无权写入 Bucket 生命周期规则，请在 Cloudflare 控制台或使用 Wrangler 手动配置',
+      };
+    }
+    throw err;
+  }
+
+  return {
+    ok: true,
+    permissionDenied: false,
+    configured: true,
+    tempRoot: root,
+    bucket: config.bucket,
+    activeTiers: specs.map((s) => s.tier),
+    missingTiers: [] as TempTtlTier[],
+    specs,
+    totalBucketRules: mergedRules.length,
+  };
 }
 
 export async function checkHealth(): Promise<{ ok: boolean; error?: string; corsHint?: boolean }> {

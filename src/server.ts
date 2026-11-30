@@ -16,12 +16,18 @@ import {
   copyObject,
   createR2Client,
   checkR2Connection,
+  getTempSummary,
+  cleanupTempObjects,
+  getTempLifecycleStatus,
+  ensureTempLifecycleRules,
 } from './r2';
 import { generateObjectKey } from './utils/keygen';
 import {
+  buildTempObjectKey,
   inferContentType,
   isValidR2Endpoint,
   normalizePrefix,
+  normalizeTempRoot,
   sanitizeFilename,
   sanitizeRelativeDir,
 } from './utils/path';
@@ -146,6 +152,7 @@ app.get('/api/health', async (req, res, next) => {
       publicBaseUrl: publicUrl || cfg.publicBaseUrl || null,
       defaultStrategy: cfg.keyStrategy,
       uploadEnv: cfg.uploadEnv,
+      tempPrefix: cfg.tempPrefix,
       maxUploadSizeMb: cfg.maxUploadSizeMb ?? null,
       allowHeaderCredentials: cfg.allowHeaderCredentials,
     });
@@ -166,6 +173,9 @@ const SignUploadBody = z.object({
   cacheControl: z.string().optional(),
   strategy: z.enum(['hash', 'original']).optional(),
   size: z.number().nonnegative().optional(),
+  temporary: z.boolean().optional(),
+  tempTtl: z.enum(['1d', '7d', '30d']).optional(),
+  tempPrefix: z.string().optional(),
 });
 
 app.post('/api/sign-upload', async (req, res, next) => {
@@ -177,32 +187,120 @@ app.post('/api/sign-upload', async (req, res, next) => {
       });
     }
 
-    const strategy = body.strategy || cfg.keyStrategy;
     const { client, bucket, publicUrl } = getR2Config(req);
-    const cleanPrefix = normalizePrefix(body.prefix);
-    const relDir = sanitizeRelativeDir(body.relativePath);
-    const combinedPrefix = [cleanPrefix, relDir].filter(Boolean).join('/');
     const contentType = inferContentType(body.filename, body.contentType);
 
     let key: string;
-    if (strategy === 'original') {
-      const base = sanitizeFilename(body.filename);
-      key = combinedPrefix ? `${combinedPrefix}/${base}` : base;
-    } else {
-      key = generateObjectKey({
-        env: cfg.uploadEnv,
-        prefix: combinedPrefix,
+    let resolvedCacheControl = body.cacheControl;
+
+    if (body.temporary) {
+      const ttl = body.tempTtl || '1d';
+      const tempRoot = normalizeTempRoot(body.tempPrefix || cfg.tempPrefix);
+      key = buildTempObjectKey({
+        tempRoot,
+        ttl,
+        shortId: crypto.randomBytes(4).toString('hex'),
         filename: body.filename,
+        relativePath: body.relativePath,
       });
+      // Prevent long CDN caching on temporary files unless explicitly overridden
+      resolvedCacheControl = body.cacheControl ?? 'no-store';
+    } else {
+      const strategy = body.strategy || cfg.keyStrategy;
+      const cleanPrefix = normalizePrefix(body.prefix);
+      const relDir = sanitizeRelativeDir(body.relativePath);
+      const combinedPrefix = [cleanPrefix, relDir].filter(Boolean).join('/');
+
+      if (strategy === 'original') {
+        const base = sanitizeFilename(body.filename);
+        key = combinedPrefix ? `${combinedPrefix}/${base}` : base;
+      } else {
+        key = generateObjectKey({
+          env: cfg.uploadEnv,
+          prefix: combinedPrefix,
+          filename: body.filename,
+        });
+      }
     }
 
-    const url = await createUploadUrl(key, contentType, body.cacheControl, client, bucket);
+    const url = await createUploadUrl(key, contentType, resolvedCacheControl, client, bucket);
     res.json({
       key,
       url,
       contentType,
       publicUrl: publicUrlFor(key, publicUrl),
+      temporary: Boolean(body.temporary),
+      tempTtl: body.temporary ? (body.tempTtl || '1d') : null,
+      cacheControl: resolvedCacheControl ?? 'public, max-age=31536000, immutable',
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------- Temporary Files Management & R2 Lifecycle ----------
+
+app.get('/api/temp/summary', async (req, res, next) => {
+  try {
+    const tempRoot = typeof req.query.prefix === 'string' && req.query.prefix.trim()
+      ? req.query.prefix.trim()
+      : cfg.tempPrefix;
+    const { client, bucket } = getR2Config(req);
+    const summary = await getTempSummary(tempRoot, client, bucket);
+    res.json(summary);
+  } catch (err) {
+    next(err);
+  }
+});
+
+const TempCleanupBody = z.object({
+  mode: z.enum(['expired', 'all']).default('expired'),
+  tier: z.enum(['1d', '7d', '30d']).optional(),
+  prefix: z.string().optional(),
+});
+
+app.post('/api/temp/cleanup', async (req, res, next) => {
+  try {
+    const body = TempCleanupBody.parse(req.body || {});
+    const { client, bucket } = getR2Config(req);
+    const result = await cleanupTempObjects(
+      {
+        mode: body.mode,
+        tier: body.tier,
+        tempRoot: body.prefix || cfg.tempPrefix,
+      },
+      client,
+      bucket
+    );
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/temp/lifecycle', async (req, res, next) => {
+  try {
+    const tempRoot = typeof req.query.prefix === 'string' && req.query.prefix.trim()
+      ? req.query.prefix.trim()
+      : cfg.tempPrefix;
+    const { client, bucket } = getR2Config(req);
+    const status = await getTempLifecycleStatus(tempRoot, client, bucket);
+    res.json(status);
+  } catch (err) {
+    next(err);
+  }
+});
+
+const TempLifecycleBody = z.object({
+  prefix: z.string().optional(),
+});
+
+app.post('/api/temp/lifecycle', async (req, res, next) => {
+  try {
+    const body = TempLifecycleBody.parse(req.body || {});
+    const { client, bucket } = getR2Config(req);
+    const result = await ensureTempLifecycleRules(body.prefix || cfg.tempPrefix, client, bucket);
+    res.json(result);
   } catch (err) {
     next(err);
   }

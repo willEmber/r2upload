@@ -336,9 +336,15 @@
       defaultStrategy: 'hash',
       defaultCopyFormat: 'url',
       theme: 'system',
-      browseMode: 'folder', // folder | flat
+      browseMode: 'folder', // folder | flat | temp
       viewMode: 'table', // table | gallery
       pageSize: 100,
+      tempPrefix: '',
+      hideTempInNormal: true,
+      tempMode: false,
+      tempTtl: '1d', // 1d | 7d | 30d
+      tempLinkMode: 'public', // public | presign:900 | presign:3600 | presign:21600 | presign:86400
+      tempAutoCopy: true,
       r2Endpoint: '',
       r2AccessKey: '',
       r2SecretKey: '',
@@ -421,10 +427,62 @@
       bucket: '',
       publicBaseUrl: '',
       defaultStrategy: 'hash',
+      tempPrefix: '_tmp',
       allowHeaderCredentials: false,
       authRequired: false,
       authenticated: true,
     };
+
+    // Temporary mode & lifecycle state
+    const TEMP_TTL_DAYS = { '1d': 1, '7d': 7, '30d': 30 };
+    const TEMP_TTL_LABELS = { '1d': '1 天', '7d': '7 天', '30d': '30 天' };
+    let tempTierFilter = '';
+    let tempSummary = null;
+    let tempLifecycleStatus = null;
+    let savedNormalPrefix = '';
+
+    function getActiveTempRoot() {
+      return normalizePrefix(CFG.tempPrefix || serverMeta.tempPrefix) || '_tmp';
+    }
+
+    function parseTempMeta(key, lastModified) {
+      const root = getActiveTempRoot();
+      const cleanKey = String(key || '').replace(/^\/+/, '');
+      const pfx = `${root}/`;
+      if (!cleanKey.startsWith(pfx)) {
+        return { isTemp: false, tier: null, ttlDays: null, expired: false, remainingMs: null, label: '', badgeClass: '' };
+      }
+      const rest = cleanKey.slice(pfx.length);
+      const firstSeg = rest.split('/')[0];
+      const tier = TEMP_TTL_DAYS[firstSeg] ? firstSeg : null;
+      const ttlDays = tier ? TEMP_TTL_DAYS[tier] : null;
+      if (!ttlDays || !lastModified) {
+        return { isTemp: true, tier, ttlDays, expired: false, remainingMs: null, label: tier ? `临时 ${TEMP_TTL_LABELS[tier]}` : '临时', badgeClass: 'ok' };
+      }
+      const lm = new Date(lastModified).getTime();
+      if (Number.isNaN(lm)) {
+        return { isTemp: true, tier, ttlDays, expired: false, remainingMs: null, label: '临时', badgeClass: 'ok' };
+      }
+      const remainingMs = lm + ttlDays * 86_400_000 - Date.now();
+      if (remainingMs <= 0) {
+        return { isTemp: true, tier, ttlDays, expired: true, remainingMs, label: '已到期', badgeClass: 'expired' };
+      }
+      const hours = remainingMs / 3_600_000;
+      let timeText;
+      if (hours < 1) timeText = `剩 ${Math.max(1, Math.ceil(remainingMs / 60_000))} 分钟`;
+      else if (hours < 24) timeText = `剩 ${Math.ceil(hours)} 小时`;
+      else timeText = `剩 ${Math.ceil(hours / 24)} 天`;
+
+      return {
+        isTemp: true,
+        tier,
+        ttlDays,
+        expired: false,
+        remainingMs,
+        label: timeText,
+        badgeClass: hours <= 6 ? 'soon' : 'ok',
+      };
+    }
 
     // Upload state
     let queue = [];
@@ -642,7 +700,9 @@
         if (res.bucket) serverMeta.bucket = res.bucket;
         if (res.publicBaseUrl !== undefined) serverMeta.publicBaseUrl = res.publicBaseUrl || '';
         if (res.defaultStrategy) serverMeta.defaultStrategy = res.defaultStrategy;
+        if (res.tempPrefix) serverMeta.tempPrefix = res.tempPrefix;
         if (res.allowHeaderCredentials !== undefined) serverMeta.allowHeaderCredentials = Boolean(res.allowHeaderCredentials);
+        updateTempUploadUI();
         serverMeta.authRequired = Boolean(res.authRequired);
         serverMeta.authenticated = res.authenticated !== false;
 
@@ -730,6 +790,8 @@
         toast(`已切换配置：${CFG.profiles.find((p) => p.id === CFG.activeProfileId)?.name || ''}`, 'info');
         await checkHealth();
         refreshList(true);
+        refreshTempSummary();
+        refreshLifecycleStatus();
       });
 
       $('cfgProfileSelect').addEventListener('change', (e) => {
@@ -840,6 +902,8 @@
 
       $('cfgTheme').value = CFG.theme || 'system';
       $('cfgDefaultCopyFormat').value = CFG.defaultCopyFormat || 'url';
+      $('cfgTempPrefix').value = CFG.tempPrefix || '';
+      $('cfgHideTempInNormal').checked = CFG.hideTempInNormal !== false;
       $('settingsDialog').showModal();
     }
 
@@ -889,10 +953,13 @@
 
       CFG.theme = theme;
       CFG.defaultCopyFormat = defaultCopyFormat;
+      CFG.tempPrefix = normalizePrefix($('cfgTempPrefix').value);
+      CFG.hideTempInNormal = $('cfgHideTempInNormal').checked;
       saveCfg(CFG);
       applyTheme(CFG.theme);
       $('copyFormatSelect').value = CFG.defaultCopyFormat;
       applyFormDefaults(true);
+      updateTempUploadUI();
       renderProfileQuickSelect();
       adapter.init(CFG);
       $('settingsDialog').close();
@@ -901,6 +968,8 @@
       if (ok) {
         toast('设置已保存并连接成功', 'success');
         refreshList(true);
+        refreshTempSummary();
+        refreshLifecycleStatus();
       } else if (isDesktop && !adapter.isConfigured(CFG)) {
         toast('设置已保存，请补全 R2 凭证', 'warning');
       } else {
@@ -950,10 +1019,11 @@
       }
       container.innerHTML = uploadHistory.map((item, idx) => {
         const pub = safeHttpUrl(item.publicUrl) || buildPublicUrl(CFG.publicBaseOverride || serverMeta.publicBaseUrl, item.key);
+        const tempTag = item.temporary ? `<span class="exp-badge soon" style="margin-right:4px;">临时 ${escapeHtml(TEMP_TTL_LABELS[item.tempTtl] || '1 天')}</span>` : '';
         return `
           <div class="history-item">
             <div class="history-item-info">
-              <div class="history-item-key" title="${escapeHtml(item.key)}">${escapeHtml(item.key)}</div>
+              <div class="history-item-key" title="${escapeHtml(item.key)}">${tempTag}${escapeHtml(item.key)}</div>
               <div class="history-item-meta">${fmtBytes(item.size)} · ${fmtDate(item.uploadedAt)}</div>
             </div>
             <div class="history-item-actions">
@@ -1017,7 +1087,55 @@
       toast('已清空本地上传历史', 'info');
     });
 
-    // ---------- Upload Queue & Drop / Paste ----------
+    // ---------- Upload Queue, Temporary Mode & Drop / Paste ----------
+
+    function updateTempUploadUI() {
+      const enabled = Boolean(CFG.tempMode);
+      const ttl = TEMP_TTL_DAYS[CFG.tempTtl] ? CFG.tempTtl : '1d';
+      const root = getActiveTempRoot();
+
+      $('tempModeToggle').checked = enabled;
+      $('tempOptionsPanel').classList.toggle('hidden', !enabled);
+      document.querySelector('.card-upload')?.classList.toggle('temp-active', enabled);
+      $('standardUploadFields')?.classList.toggle('form-dimmed', enabled);
+
+      $('tempTtlGroup').querySelectorAll('[data-temp-ttl]').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-temp-ttl') === ttl);
+      });
+
+      $('tempLinkMode').value = CFG.tempLinkMode || 'public';
+      $('tempAutoCopy').checked = CFG.tempAutoCopy !== false;
+      $('tempPathPreview').textContent = `存储路径: ${root}/${ttl}/<id>/<原始文件名> · Cache-Control: no-store`;
+    }
+
+    $('tempModeToggle').addEventListener('change', (e) => {
+      CFG.tempMode = e.target.checked;
+      saveCfg(CFG);
+      updateTempUploadUI();
+      if (CFG.tempMode) {
+        toast(`已开启临时上传模式（${TEMP_TTL_LABELS[CFG.tempTtl] || '1 天'}自动过期）`, 'info', 2000);
+      }
+    });
+
+    $('tempTtlGroup').querySelectorAll('[data-temp-ttl]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-temp-ttl');
+        if (!val || !TEMP_TTL_DAYS[val]) return;
+        CFG.tempTtl = val;
+        saveCfg(CFG);
+        updateTempUploadUI();
+      });
+    });
+
+    $('tempLinkMode').addEventListener('change', (e) => {
+      CFG.tempLinkMode = e.target.value || 'public';
+      saveCfg(CFG);
+    });
+
+    $('tempAutoCopy').addEventListener('change', (e) => {
+      CFG.tempAutoCopy = e.target.checked;
+      saveCfg(CFG);
+    });
 
     const drop = $('dropZone');
     const fileInput = $('file');
@@ -1381,9 +1499,13 @@
         return;
       }
 
+      const isTempUpload = Boolean(CFG.tempMode);
+      const tempTtl = TEMP_TTL_DAYS[CFG.tempTtl] ? CFG.tempTtl : '1d';
+      const tempRoot = getActiveTempRoot();
+      const tempLinkMode = CFG.tempLinkMode || 'public';
       const prefix = normalizePrefix($('prefix').value || CFG.defaultPrefix);
       const strategy = $('strategy').value || CFG.defaultStrategy;
-      const cacheControl = $('cacheControl').value || 'public, max-age=31536000, immutable';
+      const cacheControl = isTempUpload ? 'no-store' : ($('cacheControl').value || 'public, max-age=31536000, immutable');
       const concurrency = Math.max(1, Math.min(5, Number($('concurrency').value) || 3));
       const compressOpts = {
         enabled: $('compressImages').checked,
@@ -1398,6 +1520,7 @@
       let succeeded = 0;
       let failed = 0;
       let cursor = 0;
+      const batchUploadedItems = [];
 
       async function worker() {
         while (!uploadCancelled) {
@@ -1430,6 +1553,9 @@
               strategy,
               cacheControl,
               size: uploadFile.size,
+              temporary: isTempUpload,
+              tempTtl: isTempUpload ? tempTtl : undefined,
+              tempPrefix: isTempUpload ? tempRoot : undefined,
             });
             if (!signRes?.url) throw new Error(signRes?.error || '未能获取预签名上传链接');
 
@@ -1443,17 +1569,40 @@
             });
 
             it.key = signRes.key;
-            it.publicUrl = safeHttpUrl(signRes.publicUrl)
+            let resolvedUrl = safeHttpUrl(signRes.publicUrl)
               || buildPublicUrl(CFG.publicBaseOverride || serverMeta.publicBaseUrl, signRes.key);
+
+            // In temporary mode, generate a timed download URL when selected or when no public domain is set
+            if (isTempUpload) {
+              const wantsPresign = tempLinkMode.startsWith('presign:');
+              if (wantsPresign || !resolvedUrl) {
+                const sec = wantsPresign ? (Number(tempLinkMode.split(':')[1]) || 3600) : 3600;
+                try {
+                  const dl = await adapter.presignGet(CFG, signRes.key, {
+                    expiresIn: sec,
+                    download: true,
+                    filename: uploadFile.name,
+                  });
+                  if (dl?.url) resolvedUrl = dl.url;
+                } catch {
+                  // fall back to publicUrl if presign fails
+                }
+              }
+            }
+
+            it.publicUrl = resolvedUrl;
             it.status = 'done';
             it.progress = 100;
             it.loadedBytes = it.totalBytes;
             succeeded++;
+            batchUploadedItems.push(it);
 
             uploadHistory.unshift({
               key: it.key,
               size: it.totalBytes,
               publicUrl: it.publicUrl,
+              temporary: isTempUpload,
+              tempTtl: isTempUpload ? tempTtl : null,
               uploadedAt: new Date().toISOString(),
             });
             saveHistory(uploadHistory);
@@ -1486,10 +1635,28 @@
       const doneWithUrls = queue.filter((it) => it.status === 'done' && safeHttpUrl(it.publicUrl));
       $('btnCopyUploaded').classList.toggle('hidden', doneWithUrls.length === 0);
 
+      // Auto-copy temporary links if enabled
+      let autoCopied = false;
+      if (isTempUpload && CFG.tempAutoCopy !== false && batchUploadedItems.length > 0 && !uploadCancelled) {
+        const fmt = tempLinkMode.startsWith('presign:') ? 'url' : $('copyFormatSelect').value;
+        const links = batchUploadedItems
+          .filter((it) => safeHttpUrl(it.publicUrl))
+          .map((it) => formatCopyLink(it.publicUrl, it.key, fmt));
+        if (links.length) {
+          autoCopied = await copyText(links.join('\n'));
+        }
+      }
+
       if (uploadCancelled) {
         toast(`上传已取消（已完成 ${succeeded} 个）`, 'warning');
       } else if (failed === 0 && succeeded > 0) {
-        toast(`全部 ${succeeded} 个文件上传完成`, 'success');
+        if (isTempUpload && autoCopied) {
+          toast(`临时文件已上传并自动复制链接（${TEMP_TTL_LABELS[tempTtl]}后到期）`, 'success', 3200);
+        } else if (isTempUpload) {
+          toast(`临时文件上传完成（共 ${succeeded} 个，${TEMP_TTL_LABELS[tempTtl]}后到期）`, 'success', 3000);
+        } else {
+          toast(`全部 ${succeeded} 个文件上传完成`, 'success');
+        }
       } else if (succeeded > 0 && failed > 0) {
         toast(`上传结束：${succeeded} 成功，${failed} 失败`, 'warning', 3600);
       } else if (failed > 0) {
@@ -1498,6 +1665,7 @@
 
       if (succeeded > 0) {
         refreshList(false);
+        if (isTempUpload) refreshTempSummary();
       }
     }
 
@@ -1549,9 +1717,15 @@
     }
 
     function updateExplorerModeUI() {
-      const isFolder = CFG.browseMode === 'folder';
+      const mode = CFG.browseMode || 'folder';
+      const isFolder = mode === 'folder';
+      const isFlat = mode === 'flat';
+      const isTemp = mode === 'temp';
+
       $('btnModeFolder').classList.toggle('active', isFolder);
-      $('btnModeFlat').classList.toggle('active', !isFolder);
+      $('btnModeFlat').classList.toggle('active', isFlat);
+      $('btnModeTemp').classList.toggle('active', isTemp);
+      $('tempBanner').classList.toggle('hidden', !isTemp);
 
       const isTable = CFG.viewMode !== 'gallery';
       $('btnViewTable').classList.toggle('active', isTable);
@@ -1560,21 +1734,246 @@
       $('pageSizeSelect').value = String(CFG.pageSize || 100);
     }
 
-    $('btnModeFolder').addEventListener('click', () => {
-      if (CFG.browseMode === 'folder') return;
-      CFG.browseMode = 'folder';
+    function switchBrowseMode(nextMode) {
+      const prevMode = CFG.browseMode || 'folder';
+      if (prevMode === nextMode) return;
+      if (prevMode !== 'temp' && nextMode === 'temp') {
+        savedNormalPrefix = $('listPrefix').value.trim();
+        $('listPrefix').value = '';
+        $('btnClearPrefix').classList.add('hidden');
+      } else if (prevMode === 'temp' && nextMode !== 'temp') {
+        $('listPrefix').value = savedNormalPrefix || '';
+        $('btnClearPrefix').classList.toggle('hidden', !savedNormalPrefix);
+      }
+
+      CFG.browseMode = nextMode;
       saveCfg(CFG);
       updateExplorerModeUI();
       refreshList(true);
+      if (nextMode === 'temp') {
+        refreshTempSummary();
+        refreshLifecycleStatus();
+      }
+    }
+
+    $('btnModeFolder').addEventListener('click', () => switchBrowseMode('folder'));
+    $('btnModeFlat').addEventListener('click', () => switchBrowseMode('flat'));
+    $('btnModeTemp').addEventListener('click', () => switchBrowseMode('temp'));
+
+    // ---------- Temp Explorer Banner, Cleanup & R2 Lifecycle ----------
+
+    function updateTempBannerUI() {
+      const pill = $('tempBadgePill');
+      if (!tempSummary || !tempSummary.totalCount) {
+        pill.classList.add('hidden');
+        pill.classList.remove('warn');
+      } else {
+        pill.textContent = String(tempSummary.totalCount);
+        pill.classList.remove('hidden');
+        pill.classList.toggle('warn', tempSummary.expiredCount > 0);
+      }
+
+      if (!tempSummary) {
+        $('tempSummaryText').textContent = '临时区加载中...';
+        $('tempExpiredPill').classList.add('hidden');
+        $('btnCleanExpired').disabled = true;
+        $('btnCleanAllTemp').disabled = true;
+        return;
+      }
+
+      const truncNote = tempSummary.truncated ? '+' : '';
+      $('tempSummaryText').textContent = `临时区 (${tempSummary.tempPrefix})：共 ${tempSummary.totalCount}${truncNote} 个文件 · ${fmtBytes(tempSummary.totalSize)}`;
+
+      const expPill = $('tempExpiredPill');
+      if (tempSummary.expiredCount > 0) {
+        expPill.textContent = `${tempSummary.expiredCount} 个已到期 (${fmtBytes(tempSummary.expiredSize)})`;
+        expPill.classList.remove('hidden');
+      } else {
+        expPill.classList.add('hidden');
+      }
+
+      $('btnCleanExpired').disabled = tempSummary.expiredCount === 0;
+      $('btnCleanAllTemp').disabled = tempSummary.totalCount === 0;
+    }
+
+    async function refreshTempSummary() {
+      if (!adapter.isConfigured(CFG) || (serverMeta.authRequired && !serverMeta.authenticated)) return;
+      try {
+        tempSummary = await adapter.getTempSummary(CFG, getActiveTempRoot());
+        updateTempBannerUI();
+      } catch {
+        // Ignore silent badge refresh errors
+      }
+    }
+
+    function updateLifecyclePillUI() {
+      const btn = $('btnOpenLifecycle');
+      const txt = $('lifecycleStatusText');
+      btn.classList.remove('ok', 'warn');
+
+      if (!tempLifecycleStatus) {
+        txt.textContent = '云端自动清理: 点击检测';
+        return;
+      }
+      if (tempLifecycleStatus.permissionDenied) {
+        btn.classList.add('warn');
+        txt.textContent = '云端自动清理: 手动配置';
+      } else if (tempLifecycleStatus.configured) {
+        btn.classList.add('ok');
+        txt.textContent = '云端自动清理: 已启用';
+      } else {
+        btn.classList.add('warn');
+        txt.textContent = `云端自动清理: 未完整配置 (${tempLifecycleStatus.activeTiers?.length || 0}/3)`;
+      }
+    }
+
+    async function refreshLifecycleStatus() {
+      if (!adapter.isConfigured(CFG) || (serverMeta.authRequired && !serverMeta.authenticated)) return;
+      try {
+        tempLifecycleStatus = await adapter.getTempLifecycle(CFG, getActiveTempRoot());
+        updateLifecyclePillUI();
+      } catch {
+        // Ignore silent status check errors
+      }
+    }
+
+    function renderLifecycleDialogContent(status) {
+      const root = getActiveTempRoot();
+      const bucket = status?.bucket || (isDesktop ? CFG.r2Bucket : serverMeta.bucket) || '<your-bucket>';
+      const specs = status?.specs || [
+        { id: 'r2upload-tmp-1d', tier: '1d', prefix: `${root}/1d/`, days: 1 },
+        { id: 'r2upload-tmp-7d', tier: '7d', prefix: `${root}/7d/`, days: 7 },
+        { id: 'r2upload-tmp-30d', tier: '30d', prefix: `${root}/30d/`, days: 30 },
+      ];
+      const activeSet = new Set(status?.activeTiers || []);
+
+      $('lifecycleRulesList').innerHTML = specs.map((s) => {
+        const active = activeSet.has(s.tier);
+        const badge = status?.permissionDenied
+          ? '<span class="badge">状态未知（无读取权限）</span>'
+          : active
+            ? '<span class="badge ok">已启用</span>'
+            : '<span class="badge err">未配置</span>';
+        return `
+          <div class="lifecycle-rule-row">
+            <div>
+              <div class="lifecycle-rule-prefix">${escapeHtml(s.prefix)}</div>
+              <div class="field-hint">规则 ID: ${escapeHtml(s.id)} · ${s.days} 天后云端自动删除</div>
+            </div>
+            ${badge}
+          </div>
+        `;
+      }).join('');
+
+      const cmds = specs
+        .map((s) => `npx wrangler r2 bucket lifecycle add ${bucket} ${s.id} "${s.prefix}" --expire-days ${s.days}`)
+        .join('\n');
+      $('wranglerCmdPre').textContent = cmds;
+
+      const guideBox = $('lifecycleManualGuide');
+      const enableBtn = $('btnEnableLifecycle');
+      if (status?.permissionDenied) {
+        guideBox.classList.remove('hidden');
+        $('lifecycleGuideTitle').textContent = '当前 API Token 仅具对象权限（无法通过 API 自动写入）';
+        $('lifecycleGuideDesc').textContent = '这是符合最小权限原则的安全现象。您可直接在 Cloudflare Dashboard → R2 → 存储桶 → Settings → Object lifecycle rules 中按上方前缀添加规则，或运行下方 Wrangler 命令；同时可随时使用应用内「清理已到期 / 清空临时区」。';
+        enableBtn.disabled = false;
+        enableBtn.textContent = '重试同步';
+      } else {
+        guideBox.classList.toggle('hidden', Boolean(status?.configured));
+        $('lifecycleGuideTitle').textContent = '备用手动配置（Wrangler CLI / Dashboard）';
+        $('lifecycleGuideDesc').textContent = '除了点击下方按钮一键同步，也可以运行以下 Wrangler 命令完成配置：';
+        enableBtn.disabled = false;
+        enableBtn.textContent = status?.configured ? '重新同步云端规则' : '一键启用 / 同步云端规则';
+      }
+    }
+
+    $('btnOpenLifecycle').addEventListener('click', async () => {
+      if (!adapter.isConfigured(CFG)) {
+        toast('请先配置 R2 凭证', 'warning');
+        return;
+      }
+      renderLifecycleDialogContent(tempLifecycleStatus);
+      $('lifecycleDialog').showModal();
+      await refreshLifecycleStatus();
+      renderLifecycleDialogContent(tempLifecycleStatus);
     });
 
-    $('btnModeFlat').addEventListener('click', () => {
-      if (CFG.browseMode === 'flat') return;
-      CFG.browseMode = 'flat';
-      saveCfg(CFG);
-      updateExplorerModeUI();
-      refreshList(true);
+    $('btnCopyWrangler').addEventListener('click', async () => {
+      const cmd = $('wranglerCmdPre').textContent || '';
+      const ok = await copyText(cmd);
+      toast(ok ? '已复制 Wrangler 命令' : '复制失败', ok ? 'success' : 'error');
     });
+
+    $('btnEnableLifecycle').addEventListener('click', async () => {
+      const btn = $('btnEnableLifecycle');
+      btn.disabled = true;
+      btn.textContent = '正在同步...';
+      try {
+        const res = await adapter.ensureTempLifecycle(CFG, getActiveTempRoot());
+        tempLifecycleStatus = res;
+        updateLifecyclePillUI();
+        renderLifecycleDialogContent(res);
+        if (res.ok) {
+          toast('R2 云端自动清理规则已启用并同步成功', 'success', 3200);
+        } else if (res.permissionDenied) {
+          toast('当前 Token 缺少 Bucket 写权限，请使用下方手动指引配置', 'warning', 4000);
+        } else {
+          toast(res.error || '同步规则失败', 'error');
+        }
+      } catch (err) {
+        toast('同步失败：' + (err?.message || err), 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('tempTierChips').querySelectorAll('[data-temp-tier]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        tempTierFilter = chip.getAttribute('data-temp-tier') || '';
+        $('tempTierChips').querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === chip));
+        refreshList(true);
+      });
+    });
+
+    async function runTempCleanup(mode) {
+      const isAll = mode === 'all';
+      const tierLabel = tempTierFilter ? `（${TEMP_TTL_LABELS[tempTierFilter]}档位）` : '';
+      const estCount = isAll
+        ? (tempTierFilter ? (tempSummary?.byTier?.[tempTierFilter]?.count ?? 0) : (tempSummary?.totalCount ?? 0))
+        : (tempTierFilter ? (tempSummary?.byTier?.[tempTierFilter]?.expiredCount ?? 0) : (tempSummary?.expiredCount ?? 0));
+
+      const confirmed = await confirmModal({
+        title: isAll ? `清空临时区${tierLabel}` : `清理已到期临时文件${tierLabel}`,
+        message: isAll
+          ? `将永久删除 ${getActiveTempRoot()}/${tempTierFilter ? tempTierFilter + '/' : ''} 下的全部临时文件（约 ${estCount} 个），不会影响任何正式文件。`
+          : `将永久删除已超过有效期的临时文件（约 ${estCount} 个），未到期的临时文件将保留。`,
+        okText: isAll ? '确认清空' : '清理已到期',
+        danger: isAll,
+      });
+      if (!confirmed) return;
+
+      try {
+        const res = await adapter.cleanupTemp(CFG, {
+          mode,
+          tier: tempTierFilter || undefined,
+          prefix: getActiveTempRoot(),
+        });
+        if (res.deletedCount === 0) {
+          toast(isAll ? '临时区已经为空' : '当前没有已到期的临时文件', 'info');
+        } else if (res.errors?.length) {
+          toast(`已清理 ${res.deletedCount} 个（释放 ${fmtBytes(res.freedBytes)}），${res.errors.length} 个失败`, 'warning', 3800);
+        } else {
+          toast(`已清理 ${res.deletedCount} 个临时文件，释放 ${fmtBytes(res.freedBytes)}`, 'success', 3200);
+        }
+        selectedKeys.clear();
+        await Promise.all([refreshTempSummary(), refreshList(true)]);
+      } catch (err) {
+        toast('清理临时文件失败：' + (err?.message || err), 'error');
+      }
+    }
+
+    $('btnCleanExpired').addEventListener('click', () => runTempCleanup('expired'));
+    $('btnCleanAllTemp').addEventListener('click', () => runTempCleanup('all'));
 
     $('btnViewTable').addEventListener('click', () => {
       CFG.viewMode = 'table';
@@ -1639,7 +2038,10 @@
       renderObjectsView();
     });
 
-    $('btnList').addEventListener('click', () => refreshList(true));
+    $('btnList').addEventListener('click', () => {
+      refreshList(true);
+      refreshTempSummary();
+    });
     $('btnNext').addEventListener('click', () => {
       if (nextToken) {
         tokenStack.push(nextToken);
@@ -1670,7 +2072,7 @@
     function renderBreadcrumbs() {
       const bar = $('breadcrumbsBar');
       const list = $('breadcrumbsList');
-      if (CFG.browseMode !== 'folder' && !currentPrefix) {
+      if (CFG.browseMode === 'temp' || (CFG.browseMode !== 'folder' && !currentPrefix)) {
         bar.classList.add('hidden');
         return;
       }
@@ -1696,10 +2098,16 @@
 
     function applyFilterAndSort() {
       let arr = currentObjects.slice();
+      const tempPrefixWithSlash = `${getActiveTempRoot()}/`;
 
       // Hide directory placeholder objects (0-byte key ending with '/') in folder view
       if (CFG.browseMode === 'folder') {
         arr = arr.filter((o) => !(o.key === currentPrefix && (o.size || 0) === 0));
+      }
+
+      // Hide temporary files from normal folder/flat views unless user explicitly searches _tmp/
+      if (CFG.browseMode !== 'temp' && CFG.hideTempInNormal !== false && !currentPrefix.replace(/^\/+/, '').startsWith(getActiveTempRoot())) {
+        arr = arr.filter((o) => !o.key.replace(/^\/+/, '').startsWith(tempPrefixWithSlash));
       }
 
       if (typeFilter !== 'all') {
@@ -1773,8 +2181,12 @@
 
     function renderObjectsView() {
       const container = $('listResult');
+      const tempPrefixWithSlash = `${getActiveTempRoot()}/`;
+      const hideTemp = CFG.browseMode !== 'temp' && CFG.hideTempInNormal !== false && !currentPrefix.replace(/^\/+/, '').startsWith(getActiveTempRoot());
       const folders = CFG.browseMode === 'folder'
-        ? currentCommonPrefixes.filter((p) => !quickFilterText || p.toLowerCase().includes(quickFilterText))
+        ? currentCommonPrefixes
+          .filter((p) => !hideTemp || !p.replace(/^\/+/, '').startsWith(tempPrefixWithSlash))
+          .filter((p) => !quickFilterText || p.toLowerCase().includes(quickFilterText))
         : [];
 
       // Prune selection to visible keys
@@ -1838,6 +2250,10 @@
         const filename = parts.pop() || o.key;
         const dirPath = parts.join('/');
         const checked = selectedKeys.has(o.key) ? 'checked' : '';
+        const tempInfo = parseTempMeta(o.key, o.lastModified);
+        const expBadge = tempInfo.isTemp
+          ? `<span class="exp-badge ${tempInfo.badgeClass}" style="margin-left:6px;">${escapeHtml(tempInfo.label)}</span>`
+          : '';
         const thumbHtml = cat === 'image' && pub
           ? `<img src="${escapeHtml(pub)}" alt="" loading="lazy" />`
           : fileIconSvg(cat);
@@ -1849,7 +2265,7 @@
               <div class="object-cell">
                 <div class="object-thumb" data-preview-idx="${idx}" title="点击预览与详情">${thumbHtml}</div>
                 <div class="object-name-wrap">
-                  <div class="object-filename" data-preview-idx="${idx}" title="${escapeHtml(o.key)}">${escapeHtml(filename)}</div>
+                  <div class="object-filename" data-preview-idx="${idx}" title="${escapeHtml(o.key)}">${escapeHtml(filename)}${expBadge}</div>
                   ${dirPath ? `<div class="object-subpath" title="${escapeHtml(dirPath)}">${escapeHtml(dirPath)}</div>` : ''}
                 </div>
               </div>
@@ -1867,6 +2283,9 @@
                 <button type="button" class="btn btn-icon-sm btn-ghost" data-download-idx="${idx}" title="下载文件">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                 </button>
+                ${tempInfo.isTemp ? `<button type="button" class="btn btn-icon-sm btn-ghost" style="color:var(--color-warning)" data-promote-idx="${idx}" title="转为永久文件">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+                </button>` : ''}
                 <button type="button" class="btn btn-icon-sm btn-ghost" data-rename-idx="${idx}" title="重命名">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                 </button>
@@ -1916,6 +2335,7 @@
         const cat = getFileCategory(o.key);
         const filename = o.key.split('/').pop() || o.key;
         const checked = selectedKeys.has(o.key) ? 'checked' : '';
+        const tempInfo = parseTempMeta(o.key, o.lastModified);
         const mediaHtml = cat === 'image' && pub
           ? `<img src="${escapeHtml(pub)}" alt="${escapeHtml(filename)}" loading="lazy" />`
           : `<div style="text-align:center;">${fileIconSvg(cat)}<div style="font-size:11px;margin-top:4px;font-family:var(--font-mono);">${escapeHtml(extractExt(filename).toUpperCase() || 'FILE')}</div></div>`;
@@ -1928,10 +2348,13 @@
             <div class="gallery-media" data-preview-idx="${idx}">${mediaHtml}</div>
             <div class="gallery-body">
               <div class="gallery-title" title="${escapeHtml(o.key)}">${escapeHtml(filename)}</div>
-              <div class="gallery-meta"><span>${fmtBytes(o.size)}</span><span>${fmtDate(o.lastModified).slice(5, 16)}</span></div>
+              <div class="gallery-meta">
+                <span>${fmtBytes(o.size)}</span>
+                ${tempInfo.isTemp ? `<span class="exp-badge ${tempInfo.badgeClass}">${escapeHtml(tempInfo.label)}</span>` : `<span>${fmtDate(o.lastModified).slice(5, 16)}</span>`}
+              </div>
               <div class="gallery-actions">
                 <button type="button" class="btn btn-sm btn-ghost" style="flex:1;" data-copy-idx="${idx}">复制</button>
-                <button type="button" class="btn btn-sm btn-ghost" data-rename-idx="${idx}" title="重命名">改名</button>
+                ${tempInfo.isTemp ? `<button type="button" class="btn btn-sm btn-ghost" style="color:var(--color-warning)" data-promote-idx="${idx}" title="转为永久">转永久</button>` : `<button type="button" class="btn btn-sm btn-ghost" data-rename-idx="${idx}" title="重命名">改名</button>`}
                 <button type="button" class="btn btn-sm btn-ghost" style="color:var(--color-danger)" data-del-idx="${idx}" title="删除">删</button>
               </div>
             </div>
@@ -2009,6 +2432,14 @@
         });
       });
 
+      scope.querySelectorAll('[data-promote-idx]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const obj = filteredObjects[Number(btn.getAttribute('data-promote-idx'))];
+          if (!obj) return;
+          await promoteTempObjectFlow(obj);
+        });
+      });
+
       scope.querySelectorAll('[data-del-idx]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const obj = filteredObjects[Number(btn.getAttribute('data-del-idx'))];
@@ -2054,6 +2485,35 @@
       }
     }
 
+    async function promoteTempObjectFlow(obj) {
+      const filename = obj.key.split('/').pop() || 'file';
+      const suggestedPrefix = normalizePrefix(CFG.defaultPrefix);
+      const suggested = suggestedPrefix ? `${suggestedPrefix}/${filename}` : filename;
+      const newKey = await promptPathModal({
+        title: '转为永久文件',
+        label: '目标永久路径 (Key)',
+        initialValue: suggested,
+        hint: `将把文件移出 ${getActiveTempRoot()}/ 目录，移出后不再受临时过期规则影响`,
+      });
+      if (!newKey || newKey === obj.key) return;
+
+      const root = getActiveTempRoot();
+      if (newKey.replace(/^\/+/, '').startsWith(`${root}/`)) {
+        toast(`目标路径不能仍在 ${root}/ 临时目录下`, 'warning');
+        return;
+      }
+
+      try {
+        await adapter.renameObject(CFG, obj.key, newKey);
+        toast('已转为永久文件', 'success');
+        if ($('previewDialog').open) $('previewDialog').close();
+        refreshList(false);
+        refreshTempSummary();
+      } catch (err) {
+        toast('转为永久失败：' + (err?.message || err), 'error');
+      }
+    }
+
     async function renameObjectFlow(obj) {
       const newKey = await promptPathModal({
         title: '重命名 / 移动对象',
@@ -2068,6 +2528,7 @@
         toast('对象重命名成功', 'success');
         if ($('previewDialog').open) $('previewDialog').close();
         refreshList(false);
+        refreshTempSummary();
       } catch (err) {
         toast('重命名失败：' + (err?.message || err), 'error');
       }
@@ -2089,6 +2550,7 @@
         toast('已删除对象', 'success');
         if ($('previewDialog').open) $('previewDialog').close();
         refreshList(false);
+        refreshTempSummary();
       } catch (err) {
         toast('删除失败：' + (err?.message || err), 'error');
       }
@@ -2145,6 +2607,7 @@
         }
         selectedKeys.clear();
         refreshList(false);
+        refreshTempSummary();
       } catch (err) {
         toast(`批量${actionLabel}失败：` + (err?.message || err), 'error');
       }
@@ -2175,6 +2638,7 @@
         }
         selectedKeys.clear();
         refreshList(false);
+        refreshTempSummary();
       } catch (err) {
         toast('批量删除失败：' + (err?.message || err), 'error');
       }
@@ -2203,8 +2667,16 @@
         selectedKeys.clear();
       }
 
-      currentPrefix = $('listPrefix').value.trim();
-      $('btnClearPrefix').classList.toggle('hidden', !currentPrefix);
+      const isTempModeView = CFG.browseMode === 'temp';
+      const typedPrefix = $('listPrefix').value.trim();
+      if (isTempModeView) {
+        const baseTemp = `${getActiveTempRoot()}/${tempTierFilter ? `${tempTierFilter}/` : ''}`;
+        const sub = normalizePrefix(typedPrefix);
+        currentPrefix = sub ? `${baseTemp}${sub}` : baseTemp;
+      } else {
+        currentPrefix = typedPrefix;
+      }
+      $('btnClearPrefix').classList.toggle('hidden', !typedPrefix);
       const token = tokenStack[tokenStack.length - 1];
       const delimiter = CFG.browseMode === 'folder' ? '/' : '';
 
@@ -2260,13 +2732,19 @@
       activePreviewObj = obj;
 
       const dlg = $('previewDialog');
+      const tempInfo = parseTempMeta(obj.key, obj.lastModified);
       $('previewTitle').textContent = obj.key.split('/').pop() || obj.key;
+      $('btnPreviewPromote').classList.toggle('hidden', !tempInfo.isTemp);
       const stage = $('previewStage');
       const metaKv = $('previewMetaKv');
 
       stage.innerHTML = '<span class="field-hint">正在加载预览...</span>';
+      const tempRowHtml = tempInfo.isTemp
+        ? `<span class="meta-k">临时状态</span><span class="meta-v"><span class="exp-badge ${tempInfo.badgeClass}">${escapeHtml(tempInfo.label)}</span>${tempInfo.tier ? ` (${escapeHtml(TEMP_TTL_LABELS[tempInfo.tier])}档位)` : ''}</span>`
+        : '';
       metaKv.innerHTML = `
         <span class="meta-k">完整路径</span><span class="meta-v">${escapeHtml(obj.key)}</span>
+        ${tempRowHtml}
         <span class="meta-k">文件大小</span><span class="meta-v">${fmtBytes(obj.size)} (${obj.size} B)</span>
         <span class="meta-k">修改时间</span><span class="meta-v">${fmtDate(obj.lastModified)}</span>
         <span class="meta-k">ETag</span><span class="meta-v">${escapeHtml(obj.eTag || '-')}</span>
@@ -2329,6 +2807,7 @@
           : '无';
         metaKv.innerHTML = `
           <span class="meta-k">完整路径</span><span class="meta-v">${escapeHtml(obj.key)}</span>
+          ${tempRowHtml}
           <span class="meta-k">文件大小</span><span class="meta-v">${fmtBytes(h.contentLength ?? obj.size)}</span>
           <span class="meta-k">MIME 类型</span><span class="meta-v">${escapeHtml(h.contentType || '-')}</span>
           <span class="meta-k">缓存策略</span><span class="meta-v">${escapeHtml(h.cacheControl || '-')}</span>
@@ -2372,6 +2851,7 @@
       }
     });
 
+    $('btnPreviewPromote').addEventListener('click', () => activePreviewObj && promoteTempObjectFlow(activePreviewObj));
     $('btnPreviewRename').addEventListener('click', () => activePreviewObj && renameObjectFlow(activePreviewObj));
     $('btnPreviewDelete').addEventListener('click', () => activePreviewObj && deleteSingleObjectFlow(activePreviewObj));
 
@@ -2398,6 +2878,7 @@
 
     adapter.init(CFG);
     applyFormDefaults(true);
+    updateTempUploadUI();
     updateExplorerModeUI();
     renderProfileQuickSelect();
     updateTabBadges();
@@ -2407,6 +2888,8 @@
       await checkHealth();
       if (adapter.isConfigured(CFG) && (!serverMeta.authRequired || serverMeta.authenticated)) {
         refreshList(true);
+        refreshTempSummary();
+        refreshLifecycleStatus();
       } else if (!adapter.isConfigured(CFG)) {
         refreshList(true);
       }

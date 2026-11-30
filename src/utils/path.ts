@@ -169,3 +169,144 @@ export function isValidR2Endpoint(endpoint: string): boolean {
     return false;
   }
 }
+
+// ---------- Temporary Mode Helpers ----------
+
+export const DEFAULT_TEMP_PREFIX = '_tmp';
+export const TEMP_TTL_TIERS = ['1d', '7d', '30d'] as const;
+export type TempTtlTier = (typeof TEMP_TTL_TIERS)[number];
+
+export const TEMP_TTL_DAYS: Record<TempTtlTier, number> = {
+  '1d': 1,
+  '7d': 7,
+  '30d': 30,
+};
+
+export function normalizeTempRoot(prefix?: string): string {
+  return normalizePrefix(prefix) || DEFAULT_TEMP_PREFIX;
+}
+
+export function isTempTtlTier(val?: string | null): val is TempTtlTier {
+  return val === '1d' || val === '7d' || val === '30d';
+}
+
+/**
+ * Build a readable, collision-safe temporary object key:
+ * {_tmp}/{1d|7d|30d}/{shortId}/{relativeDir?}/{sanitizedFilename}
+ */
+export function buildTempObjectKey(params: {
+  tempRoot?: string;
+  ttl: TempTtlTier;
+  shortId: string;
+  filename: string;
+  relativePath?: string;
+}): string {
+  const root = normalizeTempRoot(params.tempRoot);
+  const ttl: TempTtlTier = isTempTtlTier(params.ttl) ? params.ttl : '1d';
+  const shortId = params.shortId.replace(/[^a-zA-Z0-9_-]/g, '') || 'tmp';
+  const relDir = sanitizeRelativeDir(params.relativePath);
+  const safeName = sanitizeFilename(params.filename);
+  return [root, ttl, shortId, relDir, safeName].filter(Boolean).join('/');
+}
+
+export interface TempKeyInfo {
+  isTemp: boolean;
+  tier: TempTtlTier | null;
+  ttlDays: number | null;
+  originalFilename: string;
+}
+
+/**
+ * Inspect whether an object key resides under the configured temporary root prefix
+ * and extract its TTL tier directly from the path without needing HeadObject.
+ */
+export function parseTempKeyInfo(key: string, tempRoot?: string): TempKeyInfo {
+  const root = normalizeTempRoot(tempRoot);
+  const cleanKey = key.replace(/^\/+/, '');
+  const prefixWithSlash = `${root}/`;
+  const originalFilename = cleanKey.split('/').pop() || cleanKey;
+
+  if (!cleanKey.startsWith(prefixWithSlash)) {
+    return { isTemp: false, tier: null, ttlDays: null, originalFilename };
+  }
+
+  const rest = cleanKey.slice(prefixWithSlash.length);
+  const firstSeg = rest.split('/')[0];
+  if (isTempTtlTier(firstSeg)) {
+    return {
+      isTemp: true,
+      tier: firstSeg,
+      ttlDays: TEMP_TTL_DAYS[firstSeg],
+      originalFilename,
+    };
+  }
+
+  return { isTemp: true, tier: null, ttlDays: null, originalFilename };
+}
+
+export interface TempExpirationInfo extends TempKeyInfo {
+  expiresAt: string | null;
+  remainingMs: number | null;
+  expired: boolean;
+}
+
+export function computeTempExpiration(
+  key: string,
+  lastModified: Date | string | null | undefined,
+  tempRoot?: string,
+  nowMs = Date.now()
+): TempExpirationInfo {
+  const info = parseTempKeyInfo(key, tempRoot);
+  if (!info.isTemp || !info.ttlDays || !lastModified) {
+    return { ...info, expiresAt: null, remainingMs: null, expired: false };
+  }
+
+  const lmMs = lastModified instanceof Date ? lastModified.getTime() : new Date(lastModified).getTime();
+  if (Number.isNaN(lmMs)) {
+    return { ...info, expiresAt: null, remainingMs: null, expired: false };
+  }
+
+  const expiresAtMs = lmMs + info.ttlDays * 86_400_000;
+  const remainingMs = expiresAtMs - nowMs;
+  return {
+    ...info,
+    expiresAt: new Date(expiresAtMs).toISOString(),
+    remainingMs,
+    expired: remainingMs <= 0,
+  };
+}
+
+export interface ManagedTempLifecycleSpec {
+  id: string;
+  tier: TempTtlTier;
+  prefix: string;
+  days: number;
+}
+
+export function getManagedTempLifecycleSpecs(tempRoot?: string): ManagedTempLifecycleSpec[] {
+  const root = normalizeTempRoot(tempRoot);
+  return TEMP_TTL_TIERS.map((tier) => ({
+    id: `r2upload-tmp-${tier}`,
+    tier,
+    prefix: `${root}/${tier}/`,
+    days: TEMP_TTL_DAYS[tier],
+  }));
+}
+
+export function isAccessDeniedError(err: any): boolean {
+  const status = err?.$metadata?.httpStatusCode || err?.status;
+  const code = String(err?.name || err?.Code || err?.code || '');
+  const msg = String(err?.message || '');
+  return (
+    status === 403
+    || /AccessDenied|Forbidden|Unauthorized/i.test(code)
+    || /Access Denied|Unauthorized|Forbidden/i.test(msg)
+  );
+}
+
+export function isNoSuchLifecycleError(err: any): boolean {
+  const status = err?.$metadata?.httpStatusCode || err?.status;
+  const code = String(err?.name || err?.Code || err?.code || '');
+  return status === 404 || /NoSuchLifecycleConfiguration/i.test(code);
+}
+

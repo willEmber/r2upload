@@ -12,6 +12,7 @@ Cloudflare R2 文件上传与对象存储管理工具，提供 **网页端** 和
 ## 功能特性
 
 - **高效上传**：支持拖拽文件与文件夹、`Ctrl+V` 剪贴板粘贴图片、多并发上传、实时速度与 ETA、上传取消与失败重试
+- **临时上传模式**：支持一键开启临时外链分享（1 天 / 7 天 / 30 天档位 + 15m~24h 限时下载链 + 传完自动复制链接），自动隔离至 `_tmp/` 并禁长缓存，提供「清理已到期 / 清空临时区 / 转为永久」及 R2 云端 Lifecycle 自动清理同步
 - **图片优化**：可选客户端上传前压缩、转 WebP/JPEG 与尺寸限制
 - **目录与视图管理**：支持目录面包屑浏览 / 扁平列表切换、表格视图 / 图片画廊视图切换、类型筛选与排序
 - **完整对象操作**：内置图片/音视频/PDF/文本预览与 Head 元数据查看、重命名、批量移动/复制/删除
@@ -110,6 +111,7 @@ R2_BUCKET=your-bucket-name
 # 可选配置
 PUBLIC_BASE_URL=https://res.example.com  # 公开访问 URL
 UPLOAD_ENV=dev                           # 上传路径前缀
+TEMP_PREFIX=_tmp                         # 临时模式存储根目录前缀
 PORT=3000                                # 服务端口
 ALLOW_ORIGINS=*                          # CORS 允许的源
 KEY_STRATEGY=hash                        # 命名策略: hash 或 original
@@ -153,6 +155,9 @@ docker compose up --build
 | POST | `/api/objects/rename` | 重命名 / 移动单个对象 |
 | POST | `/api/objects/batch` | 批量删除 / 移动 / 复制对象 |
 | DELETE | `/api/objects?key=...` | 删除对象（兼容 `/api/objects/<key>`） |
+| GET | `/api/temp/summary` | 获取临时区文件数量、体积与已到期统计 |
+| POST | `/api/temp/cleanup` | 一键清理已到期临时文件或清空临时区 |
+| GET / POST | `/api/temp/lifecycle` | 检测或合并同步 R2 Bucket 云端自动过期 Lifecycle 规则 |
 
 ---
 
