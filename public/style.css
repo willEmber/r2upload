@@ -2662,29 +2662,46 @@ dialog::backdrop {
 
 @media (max-width: 768px) {
   .topbar-inner {
+    height: 52px;
     min-height: 52px;
     gap: 8px;
     padding-top: 6px;
     padding-bottom: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .brand {
+    flex-shrink: 0;
   }
 
   .toolbar {
     gap: 6px;
+    flex-wrap: nowrap;
+    min-width: 0;
+    justify-content: flex-end;
   }
 
   .toolbar .btn {
     padding: 0 9px;
-    height: 34px;
+    height: 36px;
+    flex-shrink: 0;
   }
 
   .profile-select {
-    min-width: 104px;
-    max-width: 145px;
+    min-width: 78px;
+    max-width: 132px;
+    height: 36px !important;
+    min-height: 36px !important;
+    font-size: 13px !important;
+    line-height: 1.3;
+    flex: 0 1 132px;
   }
 
   .health-status {
-    padding: 0 9px;
-    max-width: 120px;
+    padding: 0 8px;
+    height: 34px;
+    max-width: 96px;
+    flex-shrink: 0;
   }
 
   .mobile-nav-bar {
@@ -2704,7 +2721,8 @@ dialog::backdrop {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 38px;
+    min-height: 40px;
+    padding: 6px 10px;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-light);
     background: var(--bg-elevated);
@@ -2712,6 +2730,7 @@ dialog::backdrop {
     font-family: inherit;
     font-size: var(--font-size-sm);
     font-weight: 600;
+    line-height: 1.3;
     cursor: pointer;
     transition: all var(--transition-fast);
   }
@@ -2738,6 +2757,22 @@ dialog::backdrop {
     min-height: 420px;
   }
 
+  .card-header {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .explorer-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .temp-path-preview {
+    white-space: normal;
+    word-break: break-all;
+    overflow: visible;
+  }
+
   .table-wrap {
     max-height: none;
     min-height: 220px;
@@ -2760,6 +2795,20 @@ dialog::backdrop {
     padding: 12px 14px;
   }
 
+  .dialog-actions-split {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .dialog-actions-split .dialog-actions {
+    width: 100%;
+  }
+
+  .dialog-actions-split .dialog-actions .btn {
+    flex: 1;
+  }
+
   .toast {
     left: 12px;
     right: 12px;
@@ -2767,7 +2816,7 @@ dialog::backdrop {
     max-width: none;
   }
 
-  /* Prevent Android WebView auto-zoom on focused form inputs */
+  /* Mobile form sizing: generous height + readable line-height to prevent CJK text clipping */
   input[type="text"],
   input[type="password"],
   input[type="url"],
@@ -2776,12 +2825,49 @@ dialog::backdrop {
   select,
   textarea {
     font-size: 16px;
+    line-height: 1.4;
+  }
+
+  input[type="text"],
+  input[type="password"],
+  input[type="url"],
+  input[type="search"],
+  input[type="number"],
+  select {
+    height: auto;
+    min-height: 42px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .sort-controls select,
+  .copy-format-group select,
+  .share-row select {
+    height: auto;
+    min-height: 36px;
+    padding: 6px 28px 6px 10px;
+    font-size: 14px;
+    line-height: 1.3;
+  }
+
+  .toggle-row {
+    height: auto !important;
+    min-height: 36px;
+    line-height: 1.4;
   }
 }
 
 @media (max-width: 560px) {
   .bucket-pill {
     display: none;
+  }
+
+  .logo-text {
+    font-size: 16px;
+  }
+
+  .cf-logo {
+    width: 28px;
   }
 
   #btnMigrateConfig span,
@@ -2791,13 +2877,49 @@ dialog::backdrop {
 
   #btnMigrateConfig,
   #btnSettings {
-    width: 34px;
+    width: 36px;
     padding: 0;
   }
 
+  .search-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
   .search-input-wrapper {
-    min-width: 140px;
+    min-width: 0;
+    width: 100%;
     max-width: none !important;
+  }
+
+  .filter-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .sort-controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .sort-controls select {
+    width: 100%;
+  }
+
+  .pager {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .copy-format-group {
+    justify-content: space-between;
+  }
+
+  .pager-nav {
+    justify-content: space-between;
   }
 
   th:nth-child(4),
@@ -2816,8 +2938,12 @@ dialog::backdrop {
   }
 
   .gallery-grid {
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     padding: 8px;
+  }
+
+  .gallery-actions {
+    flex-wrap: wrap;
   }
 }

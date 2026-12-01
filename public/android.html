@@ -1,0 +1,1024 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="description" content="Cloudflare R2 安卓移动端对象存储客户端" />
+  <meta name="format-detection" content="telephone=no" />
+  <title>R2 对象存储</title>
+  <link rel="stylesheet" href="/android.css" />
+  <script>
+    // 预加载主题防止白屏闪烁
+    try {
+      const cfg = JSON.parse(localStorage.getItem('r2cfg') || '{}');
+      const theme = cfg.theme || 'system';
+      if (theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark-mode');
+      }
+      if (theme === 'light' || theme === 'dark') {
+        document.documentElement.setAttribute('data-theme', theme);
+      }
+    } catch (e) { }
+  </script>
+</head>
+
+<body>
+  <div class="m-app">
+    <!-- Top App Bar (Single Row, Never Wraps) -->
+    <header class="m-topbar">
+      <div class="m-topbar-left">
+        <div class="m-brand-mark" aria-hidden="true">
+          <svg class="m-cf-logo" viewBox="0 0 1230.574 519.774" xmlns="http://www.w3.org/2000/svg">
+            <path fill="#F78100"
+              d="M784.025,512.011l5.872-20.311c6.998-24.169,4.394-46.511-7.349-62.926c-10.801-15.122-28.804-24.022-50.666-25.056l-414.114-5.281c-2.788-0.147-5.096-1.403-6.518-3.471c-1.44-2.123-1.773-4.856-0.886-7.478c1.366-4.08,5.41-7.164,9.62-7.349l417.954-5.299c49.576-2.271,103.252-42.505,122.048-91.564l23.837-62.28c0.657-1.696,0.952-3.493,0.94-5.294c-0.007-0.984-0.078-1.969-0.294-2.94C857.383,91.028,748.758,0,618.863,0c-119.685,0-221.312,77.254-257.76,184.623c-23.523-17.652-53.62-27.031-85.969-23.801c-57.423,5.706-103.565,51.94-109.271,109.363c-1.496,14.901-0.277,29.284,3.158,42.8C75.222,315.718,0,392.566,0,487.029c0,8.549,0.646,16.95,1.846,25.166c0.591,3.988,3.952,6.98,7.977,6.98l764.527,0.092c0.076,0,0.142-0.034,0.218-0.036C778.942,519.134,782.79,516.24,784.025,512.011z" />
+            <path fill="#FBAD41"
+              d="M921.982,225.558c-3.841,0-7.663,0.111-11.466,0.295c-0.628,0.033-1.224,0.185-1.796,0.385c-1.985,0.696-3.566,2.305-4.168,4.397l-16.286,56.242c-6.998,24.169-4.395,46.493,7.349,62.907c10.801,15.14,28.804,24.022,50.665,25.056l88.277,5.299c2.604,0.129,4.893,1.385,6.297,3.416c1.477,2.142,1.809,4.893,0.923,7.515c-1.385,4.081-5.41,7.164-9.601,7.349l-91.73,5.299c-49.798,2.29-103.473,42.505-122.27,91.564l-6.629,17.319c-1.206,3.134,1.039,6.472,4.354,6.635c0.084,0.004,0.159,0.031,0.244,0.031h315.626c3.766,0,7.127-2.456,8.142-6.075c5.484-19.498,8.402-40.048,8.402-61.301C1148.315,326.889,1046.984,225.558,921.982,225.558z" />
+          </svg>
+        </div>
+
+        <button type="button" id="btnProfilePicker" class="m-profile-trigger" aria-label="切换存储桶配置">
+          <span class="m-profile-trigger-text">
+            <span id="topbarProfileName" class="m-profile-title">R2 对象存储</span>
+            <span id="topbarBucketSub" class="m-profile-sub">点击选择或配置存储桶</span>
+          </span>
+          <svg class="m-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <div class="m-topbar-right">
+        <button type="button" id="healthStatus" class="m-health-pill checking" role="status" aria-live="polite" title="点击重新检测连接">
+          <span class="m-health-dot"></span>
+          <span class="m-health-text">检测中</span>
+        </button>
+
+        <button type="button" id="btnThemeToggle" class="m-icon-btn" aria-label="切换深浅主题">
+          <svg id="themeIconSun" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+          <svg id="themeIconMoon" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Viewport -->
+    <main class="m-main" id="mainViewport">
+
+      <!-- ============================================================
+           TAB 1: UPLOAD WORKBENCH
+           ============================================================ -->
+      <section id="viewUpload" class="m-view active" data-view="upload" aria-label="上传工作台">
+        <!-- Unconfigured Quick Onboarding Card -->
+        <div id="uploadSetupBanner" class="m-setup-banner hidden">
+          <div class="m-setup-banner-text">
+            <strong>尚未配置 Cloudflare R2 凭证</strong>
+            <span>可从电脑一键导入迁移码，或手动填写存储桶凭证</span>
+          </div>
+          <div class="m-setup-banner-actions">
+            <button type="button" id="btnBannerImport" class="m-btn m-btn-primary m-btn-sm">导入配置</button>
+            <button type="button" id="btnBannerSettings" class="m-btn m-btn-sm">前往设置</button>
+          </div>
+        </div>
+
+        <!-- Upload vs History Segmented Switch -->
+        <div class="m-seg m-seg-2" role="tablist" aria-label="上传与历史切换">
+          <button type="button" id="tabUpload" class="m-seg-btn active" role="tab" aria-selected="true">
+            <span>上传队列</span>
+            <span id="queueCountPill" class="m-pill hidden">0</span>
+          </button>
+          <button type="button" id="tabHistory" class="m-seg-btn" role="tab" aria-selected="false">
+            <span>上传历史</span>
+            <span id="historyCountPill" class="m-pill hidden">0</span>
+          </button>
+        </div>
+
+        <!-- Upload Sub-Pane -->
+        <div id="uploadPanel" class="m-stack">
+          <!-- Temporary Upload Mode Card -->
+          <div id="tempModeBox" class="m-card m-temp-card">
+            <div class="m-temp-header">
+              <div class="m-temp-title-wrap">
+                <span class="m-temp-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                  </svg>
+                </span>
+                <div class="m-temp-text">
+                  <strong>临时上传模式</strong>
+                  <span>传完即分享外链，支持自动过期或一键清理</span>
+                </div>
+              </div>
+              <label class="m-switch" aria-label="开启临时上传模式">
+                <input id="tempModeToggle" type="checkbox" />
+                <span class="m-switch-track"></span>
+              </label>
+            </div>
+
+            <div id="tempOptionsPanel" class="m-temp-options hidden">
+              <div class="m-field">
+                <span class="m-label">自动过期时间</span>
+                <div id="tempTtlGroup" class="m-ttl-grid" role="group" aria-label="临时文件有效期">
+                  <button type="button" class="m-ttl-btn active" data-temp-ttl="1d">1 天</button>
+                  <button type="button" class="m-ttl-btn" data-temp-ttl="7d">7 天</button>
+                  <button type="button" class="m-ttl-btn" data-temp-ttl="30d">30 天</button>
+                </div>
+              </div>
+
+              <div class="m-field">
+                <label class="m-label" for="tempLinkMode">分享链接方式</label>
+                <select id="tempLinkMode" class="m-select">
+                  <option value="public">公开直链（无域名时自动用 1h 限时链）</option>
+                  <option value="presign:900">15 分钟限时下载链</option>
+                  <option value="presign:3600">1 小时限时下载链</option>
+                  <option value="presign:21600">6 小时限时下载链</option>
+                  <option value="presign:86400">24 小时限时下载链</option>
+                </select>
+              </div>
+
+              <label class="m-toggle-item">
+                <span>上传完成后自动复制下载链接</span>
+                <span class="m-switch m-switch-sm">
+                  <input id="tempAutoCopy" type="checkbox" checked />
+                  <span class="m-switch-track"></span>
+                </span>
+              </label>
+
+              <div id="tempPathPreview" class="m-path-box">
+                存储路径：_tmp/1d/&lt;id&gt;/&lt;文件名&gt; · no-store
+              </div>
+            </div>
+          </div>
+
+          <!-- File Picker Hero Card -->
+          <div id="dropZone" class="m-card m-picker-card">
+            <div class="m-picker-icon" aria-hidden="true">
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path>
+                <path d="M12 12v9"></path>
+                <path d="m16 16-4-4-4 4"></path>
+              </svg>
+            </div>
+            <div class="m-picker-title">选择要上传的文件或相册媒体</div>
+            <div class="m-picker-sub">支持多选批量上传，图片可自动压缩为 WebP</div>
+            <div class="m-picker-actions">
+              <button type="button" id="btnChoose" class="m-btn m-btn-primary">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <span>选择文件</span>
+              </button>
+              <button type="button" id="btnChooseMedia" class="m-btn m-btn-secondary">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                  <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                  <polyline points="21 15 16 10 5 21"></polyline>
+                </svg>
+                <span>相册媒体</span>
+              </button>
+            </div>
+            <input id="file" type="file" multiple class="m-sr-file" aria-label="选择文件" />
+            <input id="mediaInput" type="file" accept="image/*,video/*" multiple class="m-sr-file" aria-label="选择相册媒体" />
+          </div>
+
+          <!-- Upload Queue List -->
+          <div id="queueSection" class="m-card m-queue-card hidden">
+            <div class="m-card-head-inline">
+              <strong id="queueSectionTitle">上传队列</strong>
+              <button type="button" id="btnClear" class="m-link-btn">清空队列</button>
+            </div>
+            <div id="previewGrid" class="m-queue-list"></div>
+          </div>
+
+          <!-- Upload Action & Progress Card -->
+          <div class="m-card m-action-card">
+            <div class="m-upload-btns">
+              <button type="button" id="btnUploadAll" class="m-btn m-btn-primary m-btn-lg m-btn-full">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <span id="btnUploadAllLabel">开始上传</span>
+              </button>
+              <button type="button" id="btnCancelUpload" class="m-btn m-btn-danger m-btn-lg m-btn-full hidden">
+                取消上传
+              </button>
+              <button type="button" id="btnCopyUploaded" class="m-btn m-btn-secondary m-btn-full hidden">
+                复制全部已上传链接
+              </button>
+            </div>
+
+            <div id="progressBlock" class="m-progress-block hidden">
+              <div class="m-progress-row">
+                <div class="m-progress-track">
+                  <div id="overallProgressBar" class="m-progress-fill" style="width: 0%;"></div>
+                </div>
+                <span id="overallProgressText" class="m-progress-pct">0%</span>
+              </div>
+              <div id="uploadStats" class="m-upload-stats hidden">
+                <span id="uploadSpeedText"></span>
+                <span id="uploadEtaText"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Upload Parameters Card -->
+          <div class="m-card">
+            <div id="standardUploadFields" class="m-stack-sm">
+              <div class="m-field">
+                <label class="m-label" for="prefix">存储前缀路径</label>
+                <input id="prefix" class="m-input" type="text" placeholder="例如：img/2026（留空上传到根目录）" />
+              </div>
+              <div class="m-field">
+                <label class="m-label" for="strategy">文件命名策略</label>
+                <select id="strategy" class="m-select">
+                  <option value="hash" selected>Hash 哈希命名（推荐防重名）</option>
+                  <option value="original">保留原始文件名</option>
+                </select>
+              </div>
+            </div>
+
+            <details class="m-details">
+              <summary class="m-details-summary">高级选项（缓存 / 图片压缩 / 并发）</summary>
+              <div class="m-details-body">
+                <div class="m-field">
+                  <label class="m-label" for="cacheControl">Cache-Control 缓存策略</label>
+                  <select id="cacheControl" class="m-select">
+                    <option value="public, max-age=31536000, immutable">永久缓存（1 年 immutable）</option>
+                    <option value="public, max-age=86400">缓存 1 天</option>
+                    <option value="public, max-age=3600">缓存 1 小时</option>
+                    <option value="no-cache">每次验证（no-cache）</option>
+                    <option value="no-store">不缓存（no-store）</option>
+                  </select>
+                </div>
+
+                <div class="m-field">
+                  <label class="m-label" for="concurrency">并发上传数</label>
+                  <select id="concurrency" class="m-select">
+                    <option value="1">1（省流量串行）</option>
+                    <option value="3" selected>3（均衡推荐）</option>
+                    <option value="5">5（高速并发）</option>
+                  </select>
+                </div>
+
+                <label class="m-toggle-item">
+                  <span>上传前压缩图片（自动跳过 GIF/SVG）</span>
+                  <span class="m-switch m-switch-sm">
+                    <input id="compressImages" type="checkbox" />
+                    <span class="m-switch-track"></span>
+                  </span>
+                </label>
+
+                <div id="compressOptions" class="m-stack-sm hidden">
+                  <div class="m-field">
+                    <label class="m-label" for="compressFormat">压缩输出格式</label>
+                    <select id="compressFormat" class="m-select">
+                      <option value="image/webp" selected>转为 WebP（体积更小）</option>
+                      <option value="keep">保持原格式</option>
+                      <option value="image/jpeg">转为 JPEG</option>
+                    </select>
+                  </div>
+                  <div class="m-field">
+                    <label class="m-label" for="compressMaxWidth">最大宽高与质量</label>
+                    <select id="compressMaxWidth" class="m-select">
+                      <option value="0">不限制尺寸 · 82%</option>
+                      <option value="2560" selected>≤ 2560px · 82%</option>
+                      <option value="1920">≤ 1920px · 80%</option>
+                      <option value="1280">≤ 1280px · 78%</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- History Sub-Pane -->
+        <div id="historyPanel" class="m-stack hidden">
+          <div class="m-card">
+            <div class="m-history-bar">
+              <span class="m-hint">本机记录最近 100 次上传成功的文件</span>
+              <div class="m-history-bar-btns">
+                <button type="button" id="btnCopyAllHistory" class="m-btn m-btn-secondary m-btn-sm">复制全部</button>
+                <button type="button" id="btnClearHistory" class="m-btn m-btn-ghost m-btn-sm">清空</button>
+              </div>
+            </div>
+          </div>
+          <div id="historyList" class="m-stack-sm"></div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           TAB 2: OBJECT EXPLORER
+           ============================================================ -->
+      <section id="viewFiles" class="m-view" data-view="files" aria-label="对象浏览器">
+        <!-- Browse Mode Switch -->
+        <div class="m-seg m-seg-3" role="tablist" aria-label="浏览模式">
+          <button type="button" id="btnModeFolder" class="m-seg-btn active" role="tab">目录</button>
+          <button type="button" id="btnModeFlat" class="m-seg-btn" role="tab">扁平</button>
+          <button type="button" id="btnModeTemp" class="m-seg-btn" role="tab">
+            <span>临时区</span>
+            <span id="tempBadgePill" class="m-pill hidden">0</span>
+          </button>
+        </div>
+
+        <!-- Prefix Search & Refresh Bar -->
+        <div class="m-search-row">
+          <div class="m-search-box">
+            <svg class="m-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="listPrefix" class="m-input m-input-search" type="search" enterkeyhint="search" placeholder="输入路径前缀查询..." />
+            <button type="button" id="btnClearPrefix" class="m-input-clear hidden" aria-label="清空前缀">×</button>
+          </div>
+          <button type="button" id="btnList" class="m-btn m-btn-primary m-btn-refresh" aria-label="刷新列表">
+            <svg id="refreshIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+            <span>刷新</span>
+          </button>
+        </div>
+
+        <!-- Type Chips + View Switcher -->
+        <div class="m-chips-bar">
+          <div class="m-chips-scroll" id="typeFilterChips">
+            <button type="button" class="m-chip active" data-filter="all">全部</button>
+            <button type="button" class="m-chip" data-filter="image">图片</button>
+            <button type="button" class="m-chip" data-filter="video">视频</button>
+            <button type="button" class="m-chip" data-filter="doc">文档</button>
+            <button type="button" class="m-chip" data-filter="other">其他</button>
+          </div>
+
+          <div class="m-view-toggle" role="group" aria-label="视图切换">
+            <button type="button" id="btnViewTable" class="m-view-btn active" aria-label="列表视图">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="8" y1="6" x2="21" y2="6"></line>
+                <line x1="8" y1="12" x2="21" y2="12"></line>
+                <line x1="8" y1="18" x2="21" y2="18"></line>
+                <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                <line x1="3" y1="18" x2="3.01" y2="18"></line>
+              </svg>
+            </button>
+            <button type="button" id="btnViewGallery" class="m-view-btn" aria-label="画廊视图">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="7" height="7"></rect>
+                <rect x="14" y="3" width="7" height="7"></rect>
+                <rect x="14" y="14" width="7" height="7"></rect>
+                <rect x="3" y="14" width="7" height="7"></rect>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Filter & Sort Row -->
+        <div class="m-tools-row">
+          <div class="m-search-box m-search-box-sm">
+            <svg class="m-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+            </svg>
+            <input id="quickFilter" class="m-input m-input-sm m-input-search" type="search" placeholder="筛选当前页文件名..." />
+          </div>
+          <select id="sortSelect" class="m-select m-select-sm" aria-label="排序方式">
+            <option value="default">默认排序</option>
+            <option value="date-desc">最新修改</option>
+            <option value="date-asc">最早修改</option>
+            <option value="size-desc">体积降序</option>
+            <option value="size-asc">体积升序</option>
+            <option value="name-asc">名称 A-Z</option>
+          </select>
+        </div>
+
+        <!-- Folder Breadcrumbs Strip -->
+        <div id="breadcrumbsBar" class="m-breadcrumbs hidden">
+          <div id="breadcrumbsList" class="m-breadcrumbs-scroll"></div>
+          <button type="button" id="btnUseAsUploadPrefix" class="m-crumb-action">设为前缀</button>
+        </div>
+
+        <!-- Temporary Zone Control Card -->
+        <div id="tempBanner" class="m-temp-banner hidden">
+          <div class="m-temp-banner-row">
+            <div class="m-temp-banner-summary">
+              <span id="tempSummaryText">临时区加载中...</span>
+              <span id="tempExpiredPill" class="m-exp-badge expired hidden">0 已到期</span>
+            </div>
+            <button type="button" id="btnOpenLifecycle" class="m-lifecycle-btn">
+              <span id="lifecycleStatusText">云端自动清理：检测中</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </button>
+          </div>
+
+          <div class="m-chips-scroll" id="tempTierChips">
+            <button type="button" class="m-chip active" data-temp-tier="">全部档位</button>
+            <button type="button" class="m-chip" data-temp-tier="1d">1 天</button>
+            <button type="button" class="m-chip" data-temp-tier="7d">7 天</button>
+            <button type="button" class="m-chip" data-temp-tier="30d">30 天</button>
+          </div>
+
+          <div class="m-temp-clean-grid">
+            <button type="button" id="btnCleanExpired" class="m-btn m-btn-secondary m-btn-sm">清理已到期</button>
+            <button type="button" id="btnCleanAllTemp" class="m-btn m-btn-danger m-btn-sm">清空临时区</button>
+          </div>
+        </div>
+
+        <!-- Objects List / Gallery Container -->
+        <div id="listResult" class="m-objects-wrap"></div>
+
+        <!-- Pagination & Copy Format Card -->
+        <div id="pagerCard" class="m-card m-pager-card">
+          <div class="m-pager-nav">
+            <button type="button" id="btnPrev" class="m-btn m-btn-secondary m-btn-sm" disabled>上一页</button>
+            <span id="pageInfo" class="m-page-info">第 1 页</span>
+            <button type="button" id="btnNext" class="m-btn m-btn-secondary m-btn-sm" disabled>下一页</button>
+          </div>
+          <div class="m-pager-prefs">
+            <div class="m-inline-field">
+              <label for="copyFormatSelect">复制格式</label>
+              <select id="copyFormatSelect" class="m-select m-select-sm">
+                <option value="url">原始 URL</option>
+                <option value="markdown">Markdown</option>
+                <option value="html">HTML</option>
+                <option value="bbcode">BBCode</option>
+              </select>
+            </div>
+            <div class="m-inline-field">
+              <label for="pageSizeSelect">每页显示</label>
+              <select id="pageSizeSelect" class="m-select m-select-sm">
+                <option value="25">25 条</option>
+                <option value="50">50 条</option>
+                <option value="100" selected>100 条</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           TAB 3: CONFIG MIGRATION (Full-Page Mobile View)
+           ============================================================ -->
+      <section id="viewMigrate" class="m-view" data-view="migrate" aria-label="配置迁移">
+        <div class="m-section-head">
+          <h2>配置导出与迁移</h2>
+          <p>在桌面端、网页端与安卓客户端之间安全同步存储桶凭证和偏好</p>
+        </div>
+
+        <div class="m-seg m-seg-2" role="tablist" aria-label="导出或导入">
+          <button type="button" id="tabMigrateExport" class="m-seg-btn active" role="tab" aria-selected="true">一键导出</button>
+          <button type="button" id="tabMigrateImport" class="m-seg-btn" role="tab" aria-selected="false">导入迁移</button>
+        </div>
+
+        <!-- Export Panel -->
+        <div id="migrateExportPanel" class="m-stack">
+          <div id="migrateExportSummary" class="m-card m-summary-card"></div>
+
+          <div class="m-card m-stack-sm">
+            <div class="m-field">
+              <label class="m-label" for="migrateExportScope">导出范围</label>
+              <select id="migrateExportScope" class="m-select">
+                <option value="all">全部存储桶配置与偏好（推荐）</option>
+                <option value="active">仅导出当前存储桶配置</option>
+              </select>
+            </div>
+
+            <label class="m-toggle-item">
+              <span>同时导出主题与临时模式偏好</span>
+              <span class="m-switch m-switch-sm">
+                <input id="migrateIncludePrefs" type="checkbox" checked />
+                <span class="m-switch-track"></span>
+              </span>
+            </label>
+
+            <div class="m-field">
+              <label class="m-label" for="migrateExportPassword">迁移加密口令（可选）</label>
+              <div class="m-input-group">
+                <input id="migrateExportPassword" class="m-input" type="password" placeholder="留空明文导出；填口令使用 AES-256 加密" autocomplete="new-password" />
+                <button type="button" id="btnToggleExportPwd" class="m-input-eye" aria-label="显示或隐藏口令">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+              <span id="migrateExportCryptoHint" class="m-hint">全部编码与加密均在本地离线完成，不经任何服务器</span>
+            </div>
+          </div>
+
+          <div class="m-migrate-grid">
+            <button type="button" id="btnQuickExportFile" class="m-btn m-btn-primary">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>导出 JSON</span>
+            </button>
+            <button type="button" id="btnQuickCopyToken" class="m-btn m-btn-secondary">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              <span>复制迁移码</span>
+            </button>
+            <button type="button" id="btnToggleQrExport" class="m-btn m-btn-secondary">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="7" height="7"></rect>
+                <rect x="14" y="3" width="7" height="7"></rect>
+                <rect x="3" y="14" width="7" height="7"></rect>
+                <path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2"></path>
+              </svg>
+              <span>生成二维码</span>
+            </button>
+            <button type="button" id="btnQuickShareConfig" class="m-btn m-btn-secondary hidden">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="18" cy="5" r="3"></circle>
+                <circle cx="6" cy="12" r="3"></circle>
+                <circle cx="18" cy="19" r="3"></circle>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+              </svg>
+              <span>系统分享</span>
+            </button>
+          </div>
+
+          <div id="migrateExportResult" class="m-result-box hidden"></div>
+
+          <div id="migrateQrBox" class="m-card m-qr-card hidden">
+            <div id="migrateQrSvgWrap" class="m-qr-svg"></div>
+            <p id="migrateQrCaption" class="m-hint m-text-center"></p>
+          </div>
+        </div>
+
+        <!-- Import Panel -->
+        <div id="migrateImportPanel" class="m-stack hidden">
+          <div class="m-card m-stack-sm">
+            <div class="m-import-quick-grid">
+              <button type="button" id="btnImportSelectFile" class="m-btn m-btn-secondary m-btn-sm">选择 JSON 文件</button>
+              <button type="button" id="btnImportPasteClipboard" class="m-btn m-btn-secondary m-btn-sm">从剪贴板粘贴</button>
+              <button type="button" id="btnImportScanQrImage" class="m-btn m-btn-secondary m-btn-sm hidden">识别二维码图</button>
+              <input id="migrateImportFile" type="file" accept=".json,application/json,text/plain" class="m-sr-file" />
+              <input id="migrateQrImageFile" type="file" accept="image/*" class="m-sr-file" />
+            </div>
+
+            <div class="m-field">
+              <label class="m-label" for="migrateImportText">迁移码 (R2CFG2:) 或 JSON 配置内容</label>
+              <textarea id="migrateImportText" class="m-textarea" rows="5" placeholder="粘贴导出的 R2CFG2 迁移码，或直接粘贴 JSON 内容..."></textarea>
+            </div>
+
+            <div id="migrateImportPasswordRow" class="m-field hidden">
+              <label class="m-label" for="migrateImportPassword">检测到已加密配置，请输入口令</label>
+              <div class="m-decrypt-row">
+                <input id="migrateImportPassword" class="m-input" type="password" placeholder="输入加密口令" autocomplete="off" />
+                <button type="button" id="btnImportDecryptPreview" class="m-btn m-btn-secondary">解密预览</button>
+              </div>
+            </div>
+
+            <div id="migrateImportPreview" class="m-result-box hidden"></div>
+
+            <div class="m-field">
+              <label class="m-label" for="migrateImportStrategy">导入方式</label>
+              <select id="migrateImportStrategy" class="m-select">
+                <option value="merge" selected>合并导入（保留已有配置，同桶自动更新）</option>
+                <option value="replace">完全覆盖（替换本机全部配置）</option>
+              </select>
+            </div>
+
+            <label class="m-toggle-item">
+              <span>同步恢复主题、复制格式与临时模式偏好</span>
+              <span class="m-switch m-switch-sm">
+                <input id="migrateImportApplyPrefs" type="checkbox" checked />
+                <span class="m-switch-track"></span>
+              </span>
+            </label>
+          </div>
+
+          <button type="button" id="btnConfirmImport" class="m-btn m-btn-primary m-btn-lg m-btn-full">
+            确认导入并立即生效
+          </button>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           TAB 4: SETTINGS (Full-Page Mobile View)
+           ============================================================ -->
+      <section id="viewSettings" class="m-view" data-view="settings" aria-label="控制台设置">
+        <div class="m-section-head">
+          <h2>客户端设置</h2>
+          <p>管理多存储桶 R2 凭证、公开域名与默认上传行为</p>
+        </div>
+
+        <form id="settingsForm" class="m-stack">
+          <!-- Profiles Management Card -->
+          <div class="m-card m-stack-sm">
+            <div class="m-card-title">多存储桶配置</div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgProfileSelect">当前编辑配置</label>
+              <select id="cfgProfileSelect" class="m-select"></select>
+            </div>
+
+            <div class="m-btn-row-2">
+              <button type="button" id="btnNewProfile" class="m-btn m-btn-secondary m-btn-sm">+ 新建配置</button>
+              <button type="button" id="btnDeleteProfile" class="m-btn m-btn-danger m-btn-sm">删除当前配置</button>
+            </div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgProfileName">配置名称</label>
+              <input id="cfgProfileName" class="m-input" type="text" placeholder="例如：个人图床 / 生产资源桶" />
+            </div>
+          </div>
+
+          <!-- R2 Credentials Card -->
+          <div class="m-card m-stack-sm">
+            <div class="m-card-title">Cloudflare R2 存储凭证</div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgEndpoint">R2 S3 API Endpoint</label>
+              <input id="cfgEndpoint" class="m-input" type="url" placeholder="https://<account_id>.r2.cloudflarestorage.com" autocomplete="off" />
+              <span class="m-hint">在 Cloudflare R2 存储桶设置页获取 S3 API 端点</span>
+            </div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgAccessKey">Access Key ID</label>
+              <input id="cfgAccessKey" class="m-input" type="text" placeholder="R2 API 访问密钥 ID" autocomplete="off" />
+            </div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgSecretKey">Secret Access Key</label>
+              <div class="m-input-group">
+                <input id="cfgSecretKey" class="m-input" type="password" placeholder="R2 API 访问密钥" autocomplete="off" />
+                <button type="button" id="btnToggleSecret" class="m-input-eye" aria-label="显示或隐藏密钥">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgBucket">存储桶名称 (Bucket)</label>
+              <input id="cfgBucket" class="m-input" type="text" placeholder="例如：my-assets" autocomplete="off" />
+            </div>
+
+            <details class="m-details">
+              <summary class="m-details-summary">直连提示：查看 R2 CORS 策略示例</summary>
+              <div class="m-details-body">
+                <span class="m-hint">移动端直连 R2 需在存储桶设置中开启 CORS 策略：</span>
+                <pre id="corsExampleJson" class="m-code-pre">[
+  {
+    "AllowedOrigins": ["*"],
+    "AllowedMethods": ["GET", "PUT", "POST", "DELETE", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]</pre>
+                <button type="button" id="btnCopyCors" class="m-btn m-btn-secondary m-btn-sm m-btn-full">复制 CORS 示例</button>
+              </div>
+            </details>
+          </div>
+
+          <!-- Defaults & Preferences Card -->
+          <div class="m-card m-stack-sm">
+            <div class="m-card-title">公开访问与默认偏好</div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgPublicBase">公开访问基础 URL（可选）</label>
+              <input id="cfgPublicBase" class="m-input" type="url" placeholder="https://res.example.com" />
+              <span class="m-hint">绑定 R2 自定义域名后填写，用于生成永久公开链接</span>
+            </div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgDefaultPrefix">默认上传前缀</label>
+              <input id="cfgDefaultPrefix" class="m-input" type="text" placeholder="例如：uploads" />
+            </div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgDefaultStrategy">默认命名策略</label>
+              <select id="cfgDefaultStrategy" class="m-select">
+                <option value="hash">Hash 哈希命名</option>
+                <option value="original">保留原始文件名</option>
+              </select>
+            </div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgTheme">界面主题</label>
+              <select id="cfgTheme" class="m-select">
+                <option value="system">跟随系统</option>
+                <option value="light">浅色模式</option>
+                <option value="dark">深色模式</option>
+              </select>
+            </div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgDefaultCopyFormat">默认链接格式</label>
+              <select id="cfgDefaultCopyFormat" class="m-select">
+                <option value="url">原始 URL</option>
+                <option value="markdown">Markdown</option>
+                <option value="html">HTML</option>
+                <option value="bbcode">BBCode</option>
+              </select>
+            </div>
+
+            <div class="m-field">
+              <label class="m-label" for="cfgTempPrefix">临时目录前缀</label>
+              <input id="cfgTempPrefix" class="m-input" type="text" placeholder="默认：_tmp" />
+            </div>
+
+            <label class="m-toggle-item">
+              <span>常规视图隐藏临时目录</span>
+              <span class="m-switch m-switch-sm">
+                <input id="cfgHideTempInNormal" type="checkbox" checked />
+                <span class="m-switch-track"></span>
+              </span>
+            </label>
+          </div>
+
+          <div class="m-security-note">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            </svg>
+            <span>客户端直接与 Cloudflare R2 通信，凭证仅保存在本机，不会上传第三方服务器。</span>
+          </div>
+
+          <div class="m-stack-sm">
+            <button type="submit" id="btnSaveSettings" class="m-btn m-btn-primary m-btn-lg m-btn-full">
+              保存设置并检测连接
+            </button>
+            <button type="button" id="btnSettingsOpenMigrate" class="m-btn m-btn-secondary m-btn-full">
+              前往一键导出 / 迁移配置
+            </button>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <!-- Floating Batch Selection Bar (Pinned Above Bottom Nav) -->
+    <div id="batchBar" class="m-batch-dock hidden" role="region" aria-label="批量操作栏">
+      <div class="m-batch-top">
+        <span id="batchSummary" class="m-batch-summary">已选择 0 项</span>
+        <div class="m-batch-top-links">
+          <button type="button" id="btnBatchSelectAll" class="m-link-btn">全选本页</button>
+          <button type="button" id="btnClearSelection" class="m-link-btn">取消</button>
+        </div>
+      </div>
+      <div class="m-batch-actions">
+        <button type="button" id="btnBatchCopy" class="m-btn m-btn-secondary m-btn-sm">复制链接</button>
+        <button type="button" id="btnBatchMove" class="m-btn m-btn-secondary m-btn-sm">移动</button>
+        <button type="button" id="btnBatchDuplicate" class="m-btn m-btn-secondary m-btn-sm">复制</button>
+        <button type="button" id="btnDeleteSelected" class="m-btn m-btn-danger m-btn-sm">删除</button>
+      </div>
+    </div>
+
+    <!-- Bottom Navigation Bar (4 Primary Android Destinations) -->
+    <nav class="m-bottom-nav" role="tablist" aria-label="主导航">
+      <button type="button" class="m-nav-item active" data-nav="upload" role="tab" aria-selected="true">
+        <span class="m-nav-icon-wrap">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          <span id="navUploadBadge" class="m-nav-badge hidden">0</span>
+        </span>
+        <span class="m-nav-label">上传</span>
+      </button>
+
+      <button type="button" class="m-nav-item" data-nav="files" role="tab" aria-selected="false">
+        <span class="m-nav-icon-wrap">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+          </svg>
+          <span id="navFilesBadge" class="m-nav-badge warn hidden">!</span>
+        </span>
+        <span class="m-nav-label">文件</span>
+      </button>
+
+      <button type="button" class="m-nav-item" data-nav="migrate" role="tab" aria-selected="false">
+        <span class="m-nav-icon-wrap">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="17 1 21 5 17 9"></polyline>
+            <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+            <polyline points="7 23 3 19 7 15"></polyline>
+            <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+          </svg>
+        </span>
+        <span class="m-nav-label">迁移</span>
+      </button>
+
+      <button type="button" class="m-nav-item" data-nav="settings" role="tab" aria-selected="false">
+        <span class="m-nav-icon-wrap">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </span>
+        <span class="m-nav-label">设置</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ============================================================
+       BOTTOM SHEETS (Material-style Native Overlays)
+       ============================================================ -->
+
+  <!-- 1. Profile Switcher Sheet -->
+  <div id="profileSheet" class="m-sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="profileSheetTitle">
+    <div class="m-sheet">
+      <div class="m-sheet-handle"></div>
+      <div class="m-sheet-header">
+        <h3 id="profileSheetTitle">切换存储桶配置</h3>
+        <button type="button" class="m-sheet-close" data-close-sheet="profileSheet" aria-label="关闭">×</button>
+      </div>
+      <div id="profileSheetList" class="m-sheet-body m-stack-sm"></div>
+      <div class="m-sheet-footer m-btn-row-2">
+        <button type="button" id="btnProfileSheetImport" class="m-btn m-btn-secondary">导入配置</button>
+        <button type="button" id="btnProfileSheetManage" class="m-btn m-btn-primary">管理配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Object Action Sheet -->
+  <div id="actionSheet" class="m-sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="actionSheetTitle">
+    <div class="m-sheet">
+      <div class="m-sheet-handle"></div>
+      <div class="m-sheet-header">
+        <div class="m-action-sheet-meta">
+          <h3 id="actionSheetTitle">文件操作</h3>
+          <span id="actionSheetSub" class="m-hint"></span>
+        </div>
+        <button type="button" class="m-sheet-close" data-close-sheet="actionSheet" aria-label="关闭">×</button>
+      </div>
+      <div id="actionSheetList" class="m-sheet-body m-action-list"></div>
+    </div>
+  </div>
+
+  <!-- 3. Object Preview & Metadata Sheet -->
+  <div id="previewSheet" class="m-sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div class="m-sheet m-sheet-full">
+      <div class="m-sheet-header">
+        <h3 id="previewTitle">对象详情</h3>
+        <div class="m-preview-header-nav">
+          <button type="button" id="btnPreviewPrev" class="m-icon-btn m-icon-btn-sm hidden" aria-label="上一个">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+          <button type="button" id="btnPreviewNext" class="m-icon-btn m-icon-btn-sm hidden" aria-label="下一个">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+          <button type="button" class="m-sheet-close" data-close-sheet="previewSheet" aria-label="关闭">×</button>
+        </div>
+      </div>
+
+      <div class="m-sheet-body m-stack">
+        <div id="previewStage" class="m-preview-stage">
+          <span class="m-hint">正在加载预览...</span>
+        </div>
+
+        <div class="m-preview-action-grid">
+          <button type="button" id="btnPreviewCopyUrl" class="m-btn m-btn-secondary m-btn-sm">复制 URL</button>
+          <button type="button" id="btnPreviewCopyMd" class="m-btn m-btn-secondary m-btn-sm">复制 Markdown</button>
+          <button type="button" id="btnPreviewDownload" class="m-btn m-btn-primary m-btn-sm">下载文件</button>
+          <button type="button" id="btnPreviewOpen" class="m-btn m-btn-secondary m-btn-sm">浏览器打开</button>
+        </div>
+
+        <div class="m-card m-stack-sm">
+          <div class="m-card-title">临时签名分享链接（私有桶可用）</div>
+          <div class="m-presign-row">
+            <select id="presignTtl" class="m-select m-select-sm" aria-label="临时链有效期">
+              <option value="900">15 分钟</option>
+              <option value="3600" selected>1 小时</option>
+              <option value="86400">24 小时</option>
+              <option value="604800">7 天</option>
+            </select>
+            <button type="button" id="btnGeneratePresign" class="m-btn m-btn-secondary m-btn-sm">生成并复制</button>
+          </div>
+        </div>
+
+        <div class="m-card m-stack-sm">
+          <div class="m-card-title">对象元数据</div>
+          <div id="previewMetaKv" class="m-meta-list"></div>
+        </div>
+
+        <div class="m-preview-danger-grid">
+          <button type="button" id="btnPreviewPromote" class="m-btn m-btn-secondary m-btn-sm hidden">转为永久</button>
+          <button type="button" id="btnPreviewRename" class="m-btn m-btn-secondary m-btn-sm">重命名 / 移动</button>
+          <button type="button" id="btnPreviewDelete" class="m-btn m-btn-danger m-btn-sm">删除对象</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Lifecycle Rules Sheet -->
+  <div id="lifecycleSheet" class="m-sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="lifecycleSheetTitle">
+    <div class="m-sheet m-sheet-tall">
+      <div class="m-sheet-handle"></div>
+      <div class="m-sheet-header">
+        <h3 id="lifecycleSheetTitle">R2 云端自动清理规则</h3>
+        <button type="button" class="m-sheet-close" data-close-sheet="lifecycleSheet" aria-label="关闭">×</button>
+      </div>
+      <div class="m-sheet-body m-stack">
+        <p class="m-hint m-no-margin">
+          启用后即使关闭应用，Cloudflare R2 也会按前缀自动删除到期临时文件（不计费），且仅增量合并临时规则，不覆盖桶内已有规则。
+        </p>
+
+        <div id="lifecycleRulesList" class="m-stack-sm"></div>
+
+        <div id="lifecycleManualGuide" class="m-card m-stack-sm hidden">
+          <strong id="lifecycleGuideTitle">手动配置指引</strong>
+          <p id="lifecycleGuideDesc" class="m-hint m-no-margin"></p>
+          <pre id="wranglerCmdPre" class="m-code-pre"></pre>
+          <button type="button" id="btnCopyWrangler" class="m-btn m-btn-secondary m-btn-sm m-btn-full">复制 Wrangler 命令</button>
+        </div>
+      </div>
+      <div class="m-sheet-footer m-btn-row-2">
+        <button type="button" class="m-btn m-btn-secondary" data-close-sheet="lifecycleSheet">关闭</button>
+        <button type="button" id="btnEnableLifecycle" class="m-btn m-btn-primary">同步云端规则</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Confirm Sheet -->
+  <div id="confirmSheet" class="m-sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="m-sheet">
+      <div class="m-sheet-handle"></div>
+      <div class="m-sheet-header">
+        <h3 id="confirmTitle">确认操作</h3>
+        <button type="button" class="m-sheet-close" data-close-sheet="confirmSheet" aria-label="关闭">×</button>
+      </div>
+      <div class="m-sheet-body m-stack-sm">
+        <p id="confirmMessage" class="m-confirm-msg"></p>
+        <ul id="confirmList" class="m-confirm-list hidden"></ul>
+      </div>
+      <div class="m-sheet-footer m-btn-row-2">
+        <button type="button" id="btnConfirmCancel" class="m-btn m-btn-secondary">取消</button>
+        <button type="button" id="btnConfirmOk" class="m-btn m-btn-danger">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. Path Input Sheet (Rename / Move / Copy / Promote) -->
+  <div id="pathSheet" class="m-sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pathDialogTitle">
+    <div class="m-sheet">
+      <div class="m-sheet-handle"></div>
+      <form id="pathDialogForm">
+        <div class="m-sheet-header">
+          <h3 id="pathDialogTitle">重命名对象</h3>
+          <button type="button" class="m-sheet-close" data-close-sheet="pathSheet" aria-label="关闭">×</button>
+        </div>
+        <div class="m-sheet-body m-stack-sm">
+          <div class="m-field">
+            <label class="m-label" id="pathDialogLabel" for="pathDialogInput">目标路径</label>
+            <input id="pathDialogInput" class="m-input" type="text" required />
+            <span id="pathDialogHint" class="m-hint"></span>
+          </div>
+        </div>
+        <div class="m-sheet-footer m-btn-row-2">
+          <button type="button" class="m-btn m-btn-secondary" data-close-sheet="pathSheet">取消</button>
+          <button type="submit" id="btnPathDialogSubmit" class="m-btn m-btn-primary">确定</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="m-toast toast-success" role="status" aria-live="polite">
+    <span class="m-toast-icon" id="toastIcon"></span>
+    <span class="m-toast-msg"></span>
+  </div>
+
+  <!-- Core Shared Modules + Dedicated Android UI Controller -->
+  <script src="/r2-bundle.js"></script>
+  <script src="/qrcode-lite.js"></script>
+  <script src="/config-migration.js"></script>
+  <script src="/app-android.js"></script>
+</body>
+
+</html>

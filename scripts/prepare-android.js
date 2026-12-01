@@ -4,6 +4,8 @@
  * 2. Ensures required permissions exist in `AndroidManifest.xml`
  * 3. Configures release APK signing in `app/build.gradle.kts` (uses `keystore.properties`
  *    when available, otherwise falls back to debug keystore so the built APK is always installable)
+ * 4. Patches `MainActivity.kt` to apply systemBars/displayCutout/IME window insets cleanly so
+ *    edge-to-edge WebView content never overlaps the status bar, camera notch, or gesture bar
  */
 
 const fs = require('fs');
@@ -11,6 +13,8 @@ const path = require('path');
 
 const SIGNING_START = '// [r2upload-signing-start]';
 const SIGNING_END = '// [r2upload-signing-end]';
+const INSETS_START = '// [r2upload-insets-start]';
+const INSETS_END = '// [r2upload-insets-end]';
 
 function copyDirRecursive(src, dest) {
   if (!fs.existsSync(src)) return 0;
@@ -167,6 +171,103 @@ function patchBuildGradle(gradlePath) {
   return changed;
 }
 
+function findFileRecursive(dir, targetFilename) {
+  if (!fs.existsSync(dir)) return null;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const found = findFileRecursive(fullPath, targetFilename);
+      if (found) return found;
+    } else if (entry.isFile() && entry.name === targetFilename) {
+      return fullPath;
+    }
+  }
+  return null;
+}
+
+function patchMainActivity(mainActivityPath) {
+  if (!mainActivityPath || !fs.existsSync(mainActivityPath)) {
+    return false;
+  }
+  let content = fs.readFileSync(mainActivityPath, 'utf8');
+  if (content.includes(INSETS_START)) {
+    return false;
+  }
+
+  const importsToEnsure = [
+    'import android.os.Bundle',
+    'import android.view.View',
+    'import androidx.core.view.ViewCompat',
+    'import androidx.core.view.WindowInsetsCompat',
+  ];
+  const missingImports = importsToEnsure.filter((imp) => !content.includes(imp));
+  if (missingImports.length > 0) {
+    const pkgMatch = content.match(/^package\s+[^\r\n]+[\r\n]+/m);
+    if (pkgMatch && pkgMatch.index !== undefined) {
+      const insertAt = pkgMatch.index + pkgMatch[0].length;
+      content = `${content.slice(0, insertAt)}${missingImports.join('\n')}\n${content.slice(insertAt)}`;
+    } else {
+      content = `${missingImports.join('\n')}\n${content}`;
+    }
+  }
+
+  const superCallRegex = /^([ \t]*)super\.onCreate\(savedInstanceState\)/m;
+  const superMatch = content.match(superCallRegex);
+  if (superMatch) {
+    const indent = superMatch[1] || '    ';
+    const insetsBlock = [
+      `${indent}${INSETS_START}`,
+      `${indent}findViewById<View>(android.R.id.content)?.let { contentView ->`,
+      `${indent}  ViewCompat.setOnApplyWindowInsetsListener(contentView) { view, windowInsets ->`,
+      `${indent}    val insets = windowInsets.getInsets(`,
+      `${indent}      WindowInsetsCompat.Type.systemBars()`,
+      `${indent}        or WindowInsetsCompat.Type.displayCutout()`,
+      `${indent}        or WindowInsetsCompat.Type.ime()`,
+      `${indent}    )`,
+      `${indent}    view.setPadding(insets.left, insets.top, insets.right, insets.bottom)`,
+      `${indent}    WindowInsetsCompat.CONSUMED`,
+      `${indent}  }`,
+      `${indent}  ViewCompat.requestApplyInsets(contentView)`,
+      `${indent}}`,
+      `${indent}${INSETS_END}`,
+    ].join('\n');
+
+    content = content.replace(superCallRegex, `${superMatch[0]}\n${insetsBlock}`);
+    fs.writeFileSync(mainActivityPath, content, 'utf8');
+    return true;
+  }
+
+  const emptyClassRegex = /class\s+MainActivity\s*:\s*TauriActivity\(\)\s*(\{\s*\})?/;
+  if (emptyClassRegex.test(content)) {
+    const replacement = [
+      'class MainActivity : TauriActivity() {',
+      '  override fun onCreate(savedInstanceState: Bundle?) {',
+      '    super.onCreate(savedInstanceState)',
+      `    ${INSETS_START}`,
+      '    findViewById<View>(android.R.id.content)?.let { contentView ->',
+      '      ViewCompat.setOnApplyWindowInsetsListener(contentView) { view, windowInsets ->',
+      '        val insets = windowInsets.getInsets(',
+      '          WindowInsetsCompat.Type.systemBars()',
+      '            or WindowInsetsCompat.Type.displayCutout()',
+      '            or WindowInsetsCompat.Type.ime()',
+      '        )',
+      '        view.setPadding(insets.left, insets.top, insets.right, insets.bottom)',
+      '        WindowInsetsCompat.CONSUMED',
+      '      }',
+      '      ViewCompat.requestApplyInsets(contentView)',
+      '    }',
+      `    ${INSETS_END}`,
+      '  }',
+      '}',
+    ].join('\n');
+    content = content.replace(emptyClassRegex, replacement);
+    fs.writeFileSync(mainActivityPath, content, 'utf8');
+    return true;
+  }
+
+  return false;
+}
+
 function prepareAndroid(options = {}) {
   const rootDir = options.rootDir || path.join(__dirname, '..');
   const androidGenDir = options.androidGenDir || path.join(rootDir, 'src-tauri', 'gen', 'android');
@@ -181,10 +282,16 @@ function prepareAndroid(options = {}) {
   const resDir = path.join(androidGenDir, 'app', 'src', 'main', 'res');
   const manifestPath = path.join(androidGenDir, 'app', 'src', 'main', 'AndroidManifest.xml');
   const gradlePath = path.join(androidGenDir, 'app', 'build.gradle.kts');
+  const javaDir = path.join(androidGenDir, 'app', 'src', 'main', 'java');
+  const kotlinDir = path.join(androidGenDir, 'app', 'src', 'main', 'kotlin');
+  const mainActivityPath =
+    findFileRecursive(javaDir, 'MainActivity.kt') ||
+    findFileRecursive(kotlinDir, 'MainActivity.kt');
 
   const copiedIcons = copyDirRecursive(androidIconsDir, resDir);
   const addedPerms = patchAndroidManifest(manifestPath);
   const gradlePatched = patchBuildGradle(gradlePath);
+  const insetsPatched = patchMainActivity(mainActivityPath);
 
   const hasKeystore = fs.existsSync(path.join(androidGenDir, 'keystore.properties'));
 
@@ -192,6 +299,7 @@ function prepareAndroid(options = {}) {
     copiedIcons,
     addedPerms,
     gradlePatched,
+    insetsPatched,
     signingMode: hasKeystore ? 'release-keystore' : 'debug-fallback',
   };
 }
@@ -204,7 +312,8 @@ if (require.main === module) {
     console.log(
       `✅ Android project prepared: ${result.copiedIcons} icon assets synced, ` +
       `${result.addedPerms} manifest permissions added, ` +
-      `gradle signing ${result.gradlePatched ? 'configured' : 'already configured'} (${result.signingMode}).`
+      `gradle signing ${result.gradlePatched ? 'configured' : 'already configured'} (${result.signingMode}), ` +
+      `edge-to-edge insets ${result.insetsPatched ? 'configured' : 'already configured'}.`
     );
   } catch (err) {
     console.error(`❌ Android preparation failed: ${err.message}`);
@@ -216,4 +325,5 @@ module.exports = {
   prepareAndroid,
   patchAndroidManifest,
   patchBuildGradle,
+  patchMainActivity,
 };
